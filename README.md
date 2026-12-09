@@ -1,5 +1,7 @@
 # Geo Magic Wand
 
+[![DOI](https://zenodo.org/badge/github/1489288674.svg)](https://doi.org/10.5281/zenodo.24991643)
+
 Geo Magic Wand helps geologists delineate map units from geophysical and topographic raster data in QGIS. Click a seed cell to grow a connected region by similarity, relative response, compositional proportions, or high or low anomaly. Use fault traces and mapped contacts as barriers, inspect the preview, then insert the polygon into a QGIS edit session.
 
 **Version 0.7.0 is the first public release.** The plugin follows the QGIS interface language, with Brazilian Portuguese and English available. Other interface languages use English.
