@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 import numpy as np
 from osgeo import gdal, osr
 from qgis.core import QgsApplication, QgsRasterLayer, QgsProject, QgsPointXY
-from qgis.gui import QgsMapCanvas
-from qgis.PyQt.QtWidgets import QMainWindow
+from qgis.gui import QgsMapCanvas, QgsCollapsibleGroupBox
+from qgis.PyQt.QtWidgets import QMainWindow, QScrollArea, QCheckBox
 
 from geo_magic_wand.plugin import GeoMagicWand
 
@@ -19,6 +19,39 @@ class TernaryClickTest(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QgsApplication([], False)
         cls.app.initQgis()
+        font = cls.app.font()
+        font.setPointSize(10)
+        cls.app.setFont(font)
+
+    def test_compact_dock(self):
+        window, canvas = QMainWindow(), QgsMapCanvas()
+        iface = Mock()
+        iface.mapCanvas.return_value = canvas
+        iface.mainWindow.return_value = window
+        iface.addDockWidget.side_effect = window.addDockWidget
+        window.setCentralWidget(canvas)
+        window.resize(1366, 768)
+        wand = GeoMagicWand(iface)
+        wand.build()
+        window.show()
+        self.app.processEvents()
+        sections = wand.dock.findChildren(QgsCollapsibleGroupBox)
+        self.assertGreaterEqual(len(sections), 4)
+        self.assertTrue(all(box.isCollapsed() for box in sections))
+        self.assertTrue(all(w.isVisible() for w in (wand.tol, wand.smooth, wand.pick, wand.save)))
+        scroll = wand.dock.findChild(QScrollArea)
+
+        self.app.processEvents()
+        self.assertLess(wand.dock.width(), 480)
+        self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+        _, weight, _, holder = wand.extra[0]
+        toggle = holder.findChild(QCheckBox)
+        weight.setValue(37)
+        toggle.click()
+        self.assertEqual(weight.value(), 0)
+        toggle.click()
+        self.assertEqual(weight.value(), 37)
+        window.close()
 
     def test_click_reuse_and_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:

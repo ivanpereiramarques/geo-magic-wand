@@ -16,7 +16,7 @@ from .geometry_tools import SCALES, cut_keep, stats_rows
 from .grid_plan import plan_grid, same_grid
 import numpy as np
 from osgeo import gdal, ogr, osr
-from qgis.PyQt.QtCore import Qt, QTimer, QSettings
+from qgis.PyQt.QtCore import Qt, QTimer, QSettings, QSize
 from .compat import (GEOMETRY, WKB, LAYER_FILTER, DISTANCE_METERS, FIELD_PROVIDER,
     FIELD_EDIT, CONSTRAINT_UNIQUE, SNAP_CLOSEST, FIELD_INT, FIELD_DOUBLE)
 from qgis.PyQt.QtGui import QColor, QIcon
@@ -26,21 +26,47 @@ except ImportError:
     from qgis.PyQt.QtWidgets import QAction
 from qgis.PyQt.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QFormLayout,
     QHBoxLayout, QSpinBox, QDoubleSpinBox, QComboBox, QCheckBox, QPushButton,
-    QLabel, QApplication, QScrollArea, QSlider, QGroupBox, QInputDialog, QDialog, QPlainTextEdit, QColorDialog, QFileDialog, QProgressDialog)
+    QSizePolicy, QStyle, QLabel, QApplication, QScrollArea, QSlider, QGroupBox, QInputDialog, QDialog, QPlainTextEdit, QColorDialog, QFileDialog, QProgressDialog)
 from qgis.core import (QgsApplication, QgsTask, QgsProject, QgsCoordinateTransform, QgsCoordinateReferenceSystem,
     QgsRectangle, QgsPointXY, QgsUnitTypes, QgsMapLayerProxyModel, QgsGeometry, QgsFeature,
     QgsFeatureRequest, QgsVectorLayer, QgsVectorLayerUtils, QgsWkbTypes,
     QgsMessageLog, Qgis, QgsRasterLayer, QgsField, QgsFieldConstraints, QgsFields, QgsFillSymbol, QgsRendererCategory, QgsCategorizedSymbolRenderer)
-from qgis.gui import QgsMapLayerComboBox, QgsMapTool, QgsRubberBand
+from qgis.gui import QgsCollapsibleGroupBox, QgsMapLayerComboBox, QgsMapTool, QgsRubberBand
 from qgis.analysis import QgsGeometrySnapper
 from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, expanded_history
 
 MAX_CELLS = 3000000
-PLUGIN_VERSION = '0.6.23'
+PLUGIN_VERSION = '0.6.24'
 
 
 def spin(lo, hi, val, suffix='', step=1):
     s = QSpinBox(); s.setRange(lo,hi); s.setValue(val); s.setSuffix(suffix); s.setSingleStep(step); return s
+
+
+class WandScrollArea(QScrollArea):
+    def sizeHint(self):
+        return QSize(468, 540)
+
+
+class OptionsGroup(QgsCollapsibleGroupBox):
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        if self.isCollapsed():
+            size.setWidth(self.fontMetrics().horizontalAdvance(self.title()) + 32)
+        return size
+
+
+def section(title):
+    box = OptionsGroup(title)
+    box.setSaveCollapsedState(False)
+    box.setCollapsed(True)
+    return box
+
+
+def compact_combo(combo):
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(4)
+    combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
 
 def selector(kind, optional=False):
@@ -269,43 +295,43 @@ class GeoMagicWand:
 
     def build(self):
         self.dock=QDockWidget('Geo Magic Wand '+PLUGIN_VERSION,self.iface.mainWindow()); self.dock.setObjectName('GeoMagicWandDock')
-        scroll=QScrollArea(); scroll.setWidgetResizable(True); base=QWidget(); layout=QVBoxLayout(base); form=QFormLayout()
-        msg=QLabel('Escolha um ou mais rasters, clique no mapa e ajuste a tolerância. Shift acrescenta; Ctrl retira.'); msg.setWordWrap(True); layout.addWidget(msg)
-        settings=QHBoxLayout(); self.reset_settings=QPushButton('Restaurar padrões'); self.reset_settings.setToolTip('Restaura parâmetros e tolerâncias dos modos, e pesos ativos para 100, sem apagar camadas, área, barreiras ou histórico.'); self.reset_settings.clicked.connect(lambda: self.apply_settings('Padrão',reset=True)); settings.addWidget(self.reset_settings); layout.addLayout(settings)
+        scroll=WandScrollArea(); scroll.setWidgetResizable(True); base=QWidget(); layout=QVBoxLayout(base); form=QFormLayout()
+        layout.setContentsMargins(4,4,4,4); layout.setSpacing(3)
+        settings=QHBoxLayout(); self.reset_settings=QPushButton('Restaurar padrões'); self.reset_settings.setToolTip('Restaura parâmetros e tolerâncias dos modos, e pesos ativos para 100, sem apagar camadas, área, barreiras ou histórico.'); self.reset_settings.clicked.connect(lambda: self.apply_settings('Padrão',reset=True)); settings.addWidget(self.reset_settings);
         inputs_box=QGroupBox('Rasters de entrada'); inputs_layout=QVBoxLayout(inputs_box); self.raster_form=QFormLayout(); inputs_layout.addLayout(self.raster_form)
         hint=QLabel('Camada | banda | peso (0 desativa)'); hint.setWordWrap(True); inputs_layout.addWidget(hint)
         self.base_inputs=[]; self.extra=[]
         self.add=QPushButton('+ Adicionar raster'); self.add.clicked.connect(self.add_raster); inputs_layout.addWidget(self.add); layout.addWidget(inputs_box)
         self.add_raster()
-        self.grid_info=QLabel('Última grade: —'); self.grid_info.setWordWrap(True); layout.addWidget(self.grid_info)
-        profiles=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)); profiles.addWidget(self.profile,1); apply_profile=QPushButton('Aplicar perfil'); apply_profile.setToolTip('Muda apenas o método e recupera a tolerância memorizada desse modo.'); apply_profile.clicked.connect(lambda: self.apply_profile(self.profile.currentText())); profiles.addWidget(apply_profile); layout.addLayout(profiles)
+        self.grid_info=QLabel('Última grade: —'); self.grid_info.setWordWrap(True);
+        profiles=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)); profiles.addWidget(self.profile,1); apply_profile=QPushButton('Aplicar perfil'); apply_profile.setToolTip('Muda apenas o método e recupera a tolerância memorizada desse modo.'); apply_profile.clicked.connect(lambda: self.apply_profile(self.profile.currentText())); profiles.addWidget(apply_profile);
         layout.addLayout(form)
         self.grow_mode=QComboBox(); self.grow_mode.addItems(['Valores semelhantes','Similaridade relativa','Proporções semelhantes','Anomalia alta','Anomalia baixa']); form.addRow('Modo de seleção',self.grow_mode); self.grow_mode.setToolTip('Proporções: canais positivos. Anomalia: tolerância é a fração entre semente e fundo; 80–95% tende a incluir as bordas. Se a semente não superar o fundo, usa similaridade com tolerância de até 15%.')
         self.tol=spin(1,100,15,'%'); self.tol_slider=QSlider(Qt.Orientation.Horizontal); self.tol_slider.setRange(1,100); self.tol_slider.setValue(self.tol.value()); tr=QHBoxLayout(); tr.addWidget(self.tol_slider,1); tr.addWidget(self.tol); form.addRow('Tolerância',tr)
-        limits=QGroupBox('Condicionantes dos contatos'); lf=QFormLayout(limits); layout.addWidget(limits)
+        limits=section('Condicionantes dos contatos'); lf=QFormLayout(limits); layout.addWidget(limits)
         self.sl=selector(LAYER_FILTER.RasterLayer,True); lf.addRow('Raster auxiliar (opcional)',self.sl); self.sl.setToolTip('Ex.: slope, curvatura, tilt ou gradiente radiométrico. A rotina atual usa o gradiente do raster auxiliar.')
-        aux_hint=QLabel('Ex.: slope, tilt ou gradiente radiométrico.'); aux_hint.setWordWrap(True); lf.addRow(aux_hint)
+
         self.lines=selector(LAYER_FILTER.LineLayer,True); lf.addRow('Barreiras vetoriais (opcional)',self.lines); self.lines.setToolTip('Linhas de falhas, contatos ou outras barreiras. Corte vetorial exato por padrão.')
         ar2=QHBoxLayout(); drawline=QPushButton('Desenhar barreira'); drawline.clicked.connect(self.start_barrier); erase_line=QPushButton('Limpar barreiras'); erase_line.clicked.connect(self.erase_barriers); ar2.addWidget(drawline); ar2.addWidget(erase_line); lf.addRow(ar2)
-        dest_box=QGroupBox('Área e destino'); df=QFormLayout(dest_box); layout.addWidget(dest_box)
+        dest_box=section('Área e destino'); df=QFormLayout(dest_box); layout.addWidget(dest_box)
         self.area=selector(LAYER_FILTER.PolygonLayer,True); df.addRow('Área de trabalho (opcional)',self.area)
         ar=QHBoxLayout(); draw=QPushButton('Desenhar área'); draw.clicked.connect(self.start_aoi); erase=QPushButton('Remover desenho'); erase.clicked.connect(self.erase_aoi); ar.addWidget(draw); ar.addWidget(erase); df.addRow(ar)
         self.dest=selector(LAYER_FILTER.PolygonLayer,True); df.addRow('Camada de destino',self.dest)
         self.no_overlap=QCheckBox('Respeitar polígonos existentes'); self.no_overlap.setChecked(True); df.addRow(self.no_overlap)
         self.attr_mode=QComboBox(); self.attr_mode.addItems(['Abrir formulário','Copiar da feição selecionada + formulário','Copiar da última inserida + formulário','Inserir sem formulário']); df.addRow('Atributos ao confirmar',self.attr_mode)
         self.attr_mode.setToolTip('Aplica-se apenas a novos polígonos. Para copiar da selecionada, selecione exatamente uma feição na camada de destino. Chaves, campos únicos, somente leitura e campos com valor padrão não são copiados. O formulário nativo permite conferir e editar os demais campos.')
-        finish=QGroupBox('Acabamento cartográfico'); ff=QFormLayout(finish); layout.addWidget(finish)
+        finish=section('Acabamento cartográfico'); ff=QFormLayout(finish); layout.addWidget(finish)
         self.scale=QComboBox(); self.scale.addItems(list(SCALES)); self.scale.setCurrentText('Personalizado'); self.scale.activated.connect(self.apply_scale); ff.addRow('Escala cartográfica',self.scale); self.scale.setToolTip('Sugestões editáveis; não altera a tolerância ou resolução.')
         self.simpl=QDoubleSpinBox(); self.simpl.setRange(0,500); self.simpl.setDecimals(1); self.simpl.setValue(DEFAULTS['simpl']); self.simpl.setSuffix(' m'); self.simpl.setSingleStep(5); ff.addRow('Simplificação',self.simpl)
         self.smooth=QSlider(Qt.Orientation.Horizontal); self.smooth.setRange(0,5); self.smooth.setValue(DEFAULTS['smooth']); self.smooth.setTickPosition(QSlider.TickPosition.TicksBelow); self.smooth.setTickInterval(1)
-        self.smooth_hint=QLabel(); self.smooth_hint.setMinimumWidth(104)
+        self.smooth_hint=QLabel(); self.smooth_hint.setMinimumWidth(45)
         def describe_smooth(value): self.smooth_hint.setText(['Nenhuma','Leve','Moderada','Média','Forte','Muito forte'][value]+f' ({value})')
-        describe_smooth(self.smooth.value()); self.smooth.valueChanged.connect(describe_smooth); sh=QHBoxLayout(); sh.addWidget(self.smooth,1); sh.addWidget(self.smooth_hint); ff.addRow('Suavização',sh); self.smooth.setToolTip('0 a 5 iterações. Mais iterações arredondam os contatos livres; o encaixe estrutural continua protegido.')
+        describe_smooth(self.smooth.value()); self.smooth.valueChanged.connect(describe_smooth); sh=QHBoxLayout(); sh.addWidget(self.smooth,1); sh.addWidget(self.smooth_hint); form.addRow('Suavização',sh); self.smooth.setToolTip('0 a 5 iterações. Mais iterações arredondam os contatos livres; o encaixe estrutural continua protegido.')
         self.holes=QDoubleSpinBox(); self.holes.setDecimals(3); self.holes.setRange(0,100000); self.holes.setSuffix(' ha'); self.holes.setValue(DEFAULTS['holes']); ff.addRow('Preencher vazios até',self.holes)
         self.islands=QDoubleSpinBox(); self.islands.setDecimals(3); self.islands.setRange(0,100000); self.islands.setSuffix(' ha'); self.islands.setValue(DEFAULTS['islands']); ff.addRow('Remover ilhas menores que',self.islands)
-        self.advanced_toggle=QPushButton('▸ Configurações avançadas'); self.advanced_toggle.setCheckable(True); layout.addWidget(self.advanced_toggle)
-        self.advanced_panel=QWidget(); apl=QVBoxLayout(self.advanced_panel); apl.setContentsMargins(0,0,0,0); af0=QFormLayout(); apl.addLayout(af0); layout.addWidget(self.advanced_panel); self.advanced_panel.hide()
-        self.advanced_toggle.toggled.connect(self.advanced_panel.setVisible); self.advanced_toggle.toggled.connect(lambda checked: self.advanced_toggle.setText(('▾' if checked else '▸')+' Configurações avançadas'))
+        self.advanced_panel=section('Configurações avançadas')
+        apl=QVBoxLayout(self.advanced_panel); af0=QFormLayout(); apl.addLayout(profiles); apl.addLayout(settings); apl.addLayout(af0); apl.addWidget(self.grid_info)
+        layout.addWidget(self.advanced_panel)
         saved=QHBoxLayout(); store=QPushButton('Salvar preset'); load=QPushButton('Carregar'); delete=QPushButton('Excluir'); saved.addWidget(store); saved.addWidget(load); saved.addWidget(delete); apl.addLayout(saved)
         store.clicked.connect(self.save_custom); load.clicked.connect(self.load_custom); delete.clicked.connect(self.delete_custom)
         self.norm=QComboBox(); self.norm.addItems(['Linear (P02–P98)','Asinh + P02–P98 (comprime valores altos)']); af0.addRow('Normalização',self.norm)
@@ -319,24 +345,24 @@ class GeoMagicWand:
         self.selected=QCheckBox('Somente estruturas selecionadas'); af0.addRow(self.selected)
         # Preserve internal mode indices for the 0.6.16 geometry code. Legacy modes are no longer selectable.
         self.mode=QComboBox(self.advanced_panel); self.mode.addItems(['Ignorar','Barreira + snap','Atração (snap)','Corte vetorial']); self.mode.setCurrentIndex(3); self.mode.hide()
-        self.use_structure=QCheckBox('Considerar camada de barreiras vetoriais'); self.use_structure.setChecked(True); af0.addRow(self.use_structure)
+        self.use_structure=QCheckBox('Usar barreiras vetoriais'); self.use_structure.setChecked(True); af0.addRow(self.use_structure)
         self.use_structure.toggled.connect(lambda yes:self.mode.setCurrentIndex(3 if yes else 0)); self.mode.currentIndexChanged.connect(lambda i:self.use_structure.setChecked(i!=0))
         self.st=spin(0,2000,300,' m',25); self.st.setParent(self.advanced_panel); self.st.hide()  # parâmetro legado interno
         self.neighbor=spin(0,500,0,' m',5); af0.addRow('Alcance extra junto a vizinhos',self.neighbor); self.neighbor.setToolTip('0 m: correção automática até uma célula. Valores maiores ampliam o alcance sem alterar vizinhos.')
-        self.area_selected=QCheckBox('Somente polígonos de área selecionados'); af0.addRow(self.area_selected)
-        interactive=QGroupBox('Varinha'); il=QVBoxLayout(interactive); af=QFormLayout(); il.addLayout(af); layout.addWidget(interactive)
+        self.area_selected=QCheckBox('Usar só áreas selecionadas'); af0.addRow(self.area_selected)
+        interactive=section('Ferramentas de edição e prévia'); il=QVBoxLayout(interactive); af=QFormLayout(); il.addLayout(af); layout.addWidget(interactive)
         self.brush=QCheckBox('Pincel manual (arraste)'); af.addRow(self.brush)
         self.brush_remove=QCheckBox('Pincel remove (ou Ctrl)'); af.addRow(self.brush_remove)
         self.brush_radius=spin(1,5000,75,' m',10); af.addRow('Raio do pincel',self.brush_radius)
-        self.pick=QPushButton('Ativar varinha / clique normal = nova'); self.pick.clicked.connect(lambda: self.start_tool(False)); il.addWidget(self.pick)
-        self.more=QPushButton('Modo acrescentar (ou Shift + clique)'); self.more.clicked.connect(lambda: self.start_tool(True)); il.addWidget(self.more)
-        h=QHBoxLayout(); self.undo=QPushButton('Desfazer'); self.redo=QPushButton('Refazer'); self.undo.clicked.connect(lambda: self.history_step(-1)); self.redo.clicked.connect(lambda: self.history_step(1)); h.addWidget(self.undo); h.addWidget(self.redo); il.addLayout(h)
+        actions=QHBoxLayout(); self.pick=QPushButton('Selecionar'); self.pick.setToolTip('Clique para iniciar uma seleção'); self.pick.clicked.connect(lambda: self.start_tool(False)); actions.addWidget(self.pick)
+        self.more=QPushButton('Acrescentar'); self.more.setToolTip('Acrescentar à seleção (Shift + clique)'); self.more.clicked.connect(lambda: self.start_tool(True)); actions.addWidget(self.more)
+        h=QHBoxLayout(); self.undo=QPushButton('Desfazer'); self.redo=QPushButton('Refazer'); self.undo.clicked.connect(lambda: self.history_step(-1)); self.redo.clicked.connect(lambda: self.history_step(1)); h.addWidget(self.undo); h.addWidget(self.redo); actions.addLayout(h)
         self.reset_window=QPushButton('Nova seleção / atualizar janela'); self.reset_window.clicked.connect(self.reset_work_window); il.addWidget(self.reset_window)
-        self.live=QCheckBox('Recalcular último clique ao mudar tolerância'); self.live.setChecked(True); self.live.setToolTip('Desmarque para mudar apenas a tolerância do próximo clique, sem modificar o anterior.'); il.addWidget(self.live)
+        self.live=QCheckBox('Recalcular ao ajustar tolerância'); self.live.setChecked(True); self.live.setToolTip('Desmarque para mudar apenas a tolerância do próximo clique, sem modificar o anterior.'); il.addWidget(self.live)
         self.tol_slider.valueChanged.connect(self.tol.setValue); self.tol.valueChanged.connect(self.tol_slider.setValue)
         self.live_timer=QTimer(self.dock); self.live_timer.setSingleShot(True); self.live_timer.setInterval(350); self.live_timer.timeout.connect(self.recalculate_last); self.tol.valueChanged.connect(self.remember_tolerance); self.tol.valueChanged.connect(self.schedule_last); self.grow_mode.currentIndexChanged.connect(self.change_grow_mode)
         self.recalc=QPushButton('Atualizar acabamento da prévia'); self.recalc.clicked.connect(self.calculate); il.addWidget(self.recalc)
-        stats=QPushButton('Estatísticas da seleção'); stats.clicked.connect(self.show_stats); il.addWidget(stats)
+        stats=QPushButton('Estatísticas'); stats.clicked.connect(self.show_stats)
         h=QHBoxLayout()
         for label,mode in [('Laço + adicionar','lasso_add'),('Laço − retirar','lasso_subtract')]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,mode=mode:self.start_edit_draw(mode)); h.addWidget(b)
@@ -347,7 +373,7 @@ class GeoMagicWand:
         color=QPushButton('Cor da prévia'); color.clicked.connect(self.choose_preview_color); il.addWidget(color)
         self.opacity=spin(0,100,22,'%'); af.addRow('Opacidade da prévia',self.opacity); self.opacity.valueChanged.connect(self.update_preview_style)
         self.show_seeds=QCheckBox('Mostrar cliques da sessão'); il.addWidget(self.show_seeds); self.show_seeds.toggled.connect(self.render_seeds)
-        self.area_live=QLabel('Área da prévia: —'); il.addWidget(self.area_live)
+        self.area_live=QLabel('Área da prévia: —');
         for w in (self.simpl,self.holes,self.islands): w.valueChanged.connect(self.mark_scale_custom)
         # Legacy algorithms retained internally for regression comparison, not exposed.
         legacy=QWidget(self.dock); legacy.hide()
@@ -357,9 +383,25 @@ class GeoMagicWand:
         # Footer outside scroll: keyboard shortcuts remain with the map tool.
         self.save=QPushButton('Confirmar (Enter)'); self.save.clicked.connect(self.insert); self.save.setEnabled(False)
         self.cancel=QPushButton('Cancelar (Esc)'); self.cancel.clicked.connect(self.cancel_preview)
-        self.status=QLabel('Pronto. Shift adiciona, Ctrl remove; Ctrl+Z/Y desfaz/refaz.'); self.status.setWordWrap(True); layout.addWidget(self.status); layout.addStretch()
-        scroll.setWidget(base); panel=QWidget(); outer=QVBoxLayout(panel); outer.setContentsMargins(0,0,0,0); outer.addWidget(scroll,1)
-        footer=QHBoxLayout(); footer.addWidget(self.save); footer.addWidget(self.cancel); outer.addLayout(footer)
+        self.status=QLabel('Pronto. Shift adiciona, Ctrl remove; Ctrl+Z/Y desfaz/refaz.'); self.status.setWordWrap(True); layout.addStretch()
+        layout.insertLayout(layout.indexOf(limits), actions)
+        layout.insertWidget(layout.indexOf(limits), self.area_live)
+        for button, icon in ((self.undo, 'SP_ArrowBack'), (self.redo, 'SP_ArrowForward'),
+                             (self.save, 'SP_DialogApplyButton'), (self.cancel, 'SP_DialogCancelButton'),
+                             (stats, 'SP_FileDialogDetailedView')):
+            button.setToolTip(button.text())
+            button.setAccessibleName(button.text())
+            button.setIcon(button.style().standardIcon(getattr(QStyle.StandardPixmap, icon)))
+            button.setText('')
+            if button in (self.undo,self.redo): button.setFixedWidth(28)
+        for combo in base.findChildren(QComboBox):
+            compact_combo(combo)
+        for fields in base.findChildren(QFormLayout):
+            fields.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            fields.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(base); panel=QWidget(); outer=QVBoxLayout(panel); outer.setContentsMargins(0,0,0,0); outer.addWidget(scroll,1); outer.addWidget(self.status)
+        footer=QHBoxLayout(); footer.addWidget(stats); footer.addWidget(self.save); footer.addWidget(self.cancel); outer.addLayout(footer)
         self.dock.setWidget(panel); self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,self.dock)
         self.dock.visibilityChanged.connect(self.visibility)
         for widget in (self.sl,self.lines,self.dest,self.area): widget.layerChanged.connect(self.invalidate)
@@ -433,7 +475,17 @@ class GeoMagicWand:
     def add_raster(self):
         holder=QWidget(); row=QHBoxLayout(holder); row.setContentsMargins(0,0,0,0)
         layer=selector(LAYER_FILTER.RasterLayer,True); weight=spin(0,100,100); remove=QPushButton('×')
-        band=self.band_selector(layer); row.addWidget(layer,1); row.addWidget(band); row.addWidget(weight); row.addWidget(remove)
+        enabled=QCheckBox(); enabled.setToolTip('Ativar raster'); enabled.setChecked(True)
+        previous=[weight.value()]
+        def weight_changed(value):
+            if value:
+                previous[0]=value
+            enabled.setChecked(value > 0)
+        enabled.toggled.connect(lambda active: weight.setValue(previous[0] if active else 0))
+        weight.valueChanged.connect(weight_changed)
+        compact_combo(layer)
+        remove.setFixedWidth(24); remove.setToolTip('Remover raster')
+        band=self.band_selector(layer); row.addWidget(enabled); row.addWidget(layer,1); row.addWidget(band); row.addWidget(weight); row.addWidget(remove)
         item=(layer,weight,band,holder); self.extra.append(item)
         self.raster_form.addRow(holder); weight.setToolTip('Peso relativo do canal; 0 desativa.')
         def delete():
