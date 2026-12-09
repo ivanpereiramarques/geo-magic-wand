@@ -1,4 +1,5 @@
 """Vector contact replacement using original line vertices; conservative validation."""
+from .i18n import text
 import numpy as np
 from qgis.core import QgsGeometry, QgsPointXY, QgsWkbTypes
 from .compat import GEOMETRY, WKB
@@ -57,7 +58,7 @@ def automatic_exact(g,lines,tol,res,accept):
 
 
 def manual_exact(g,lines,anchors,tol,res,accept):
-    if tol<=0: raise ValueError('Defina tolerância estrutural positiva.')
+    if tol<=0: raise ValueError(text('Set a positive structural tolerance.'))
     a,b=anchors; choices=[]
     for pi,ri,ring in rings(g,tol,res):
         da=np.linalg.norm(ring-a,axis=1); db=np.linalg.norm(ring-b,axis=1); i=int(da.argmin()); j=int(db.argmin())
@@ -76,7 +77,7 @@ def manual_exact(g,lines,anchors,tol,res,accept):
         try: out=candidate(g,pi,ri,splice_arc(ring,line,i,j))
         except ValueError: continue
         if out is not None and accept(out): return out
-    raise ValueError('Não foi possível colar o trecho com segurança. Escolha dois pontos do contorno próximos à mesma estrutura ou ajuste a tolerância.')
+    raise ValueError(text('Could not safely snap this segment. Choose two boundary points near the same structure or adjust the tolerance.'))
 
 
 def _polygon_parts(g):
@@ -280,7 +281,7 @@ def finish_components(raw, simplify, iterations, polygon_only):
             if simplify: out=polygon_only(out.simplify(float(simplify)))
             if iterations: out=polygon_only(out.smooth(int(iterations),0.25))
             if out.isEmpty() or not out.isGeosValid() or out.area()<=0:
-                raise ValueError('invalid finish')
+                raise ValueError(text('Invalid finished geometry'))
             parts.append(out)
         except Exception:
             parts.append(part); failed+=1
@@ -350,7 +351,7 @@ def finish_exact_faces(parts, collar, simplify, iterations, res, polygon_only, p
             if simplify: goal=polygon_only(goal.simplify(float(simplify)))
             if iterations: goal=polygon_only(goal.smooth(int(iterations),0.25))
             if post is not None: goal=post(goal)
-            if goal.isEmpty(): raise ValueError('empty finish')
+            if goal.isEmpty(): raise ValueError(text('Empty finished geometry'))
             # Never modify the recovered structural band, including filled tips.
             if not collar.isEmpty() and goal.intersects(collar):
                 goal=polygon_only(goal.difference(collar))

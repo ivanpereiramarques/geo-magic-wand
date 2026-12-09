@@ -1,4 +1,5 @@
 """Plan bounded processing grids without changing an active history's lattice."""
+from .i18n import text
 import math
 
 
@@ -6,11 +7,11 @@ def plan_grid(bounds, resolution, max_cells=3_000_000, automatic=False, origin=N
     xmin, ymin, xmax, ymax = map(float, bounds)
     res = float(resolution)
     if not all(map(math.isfinite, (xmin,ymin,xmax,ymax,res))) or res <= 0:
-        raise ValueError('Resolução ou extensão inválida.')
+        raise ValueError(text('Invalid resolution or extent.'))
     if xmax <= xmin or ymax <= ymin:
-        raise ValueError('Extensão de trabalho vazia.')
+        raise ValueError(text('The work extent is empty.'))
     if origin is not None and automatic:
-        raise ValueError('Não é possível mudar a resolução de uma grade com histórico.')
+        raise ValueError(text('A grid with selection history must retain its resolution.'))
     def dims(r):
         if origin is None:
             x = math.floor(xmin/r)*r; y = math.floor(ymin/r)*r
@@ -34,12 +35,9 @@ def plan_grid(bounds, resolution, max_cells=3_000_000, automatic=False, origin=N
     if nx*ny > max_cells:
         # Explain actual grid size and a starting point for a fresh, manual grid.
         suggested = max(1, math.ceil(res * math.sqrt(nx*ny/(max_cells*.8))))
-        raise ValueError(f'Janela de {nx:,} × {ny:,} células ({nx*ny:,}; limite {max_cells:,}). '
-                         f'Use área menor ou inicie nova seleção com célula de aproximadamente {suggested} m ou maior. '
-                         'Histórico atual preservado.')
+        raise ValueError(text('Window of {0:,} × {1:,} cells ({2:,} total, limit {3:,}). Use a smaller area or start a new selection with a cell size of about {4} m or larger. Current history retained.').format(nx, ny, nx*ny, max_cells, suggested))
     if nx < 3 or ny < 3:
-        raise ValueError('Janela muito pequena: afaste o zoom ou reduza a célula; '
-                         'se a área de trabalho for estreita, ajuste seu limite.')
+        raise ValueError(text('Window too small. Zoom out or reduce the cell size. For a narrow work area, adjust its boundary.'))
     return x,y,nx,ny,res,adjusted
 
 

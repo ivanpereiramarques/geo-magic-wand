@@ -2,9 +2,11 @@
 name=Geo Magic Wand
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-description=Varinha mágica multirraster para vetorização com limites estruturais e topológicos.
-version=0.6.24
-about=Seleção interativa multirraster com edição cumulativa, pincel, laço, corte vetorial estrutural, encaixe a vizinhos, área de trabalho, presets, estatísticas e formulários de atributos do QGIS. Requer NumPy, SciPy e GDAL do ambiente QGIS.
+description=Interactive multi-raster selection for geological mapping with structural and topological constraints.
+description[pt_BR]=Varinha mágica multirraster para vetorização com limites estruturais e topológicos.
+version=0.6.25
+about=Map geological units from geophysical and topographic rasters. Grow selections from seed cells, constrain contacts with structural barriers, review polygon statistics and edit features using native QGIS forms. Requires NumPy, SciPy and GDAL/OGR in the QGIS Python environment.
+about[pt_BR]=Seleção interativa multirraster com edição cumulativa, pincel, laço, corte vetorial estrutural, encaixe a vizinhos, área de trabalho, presets, estatísticas e formulários de atributos do QGIS. Requer NumPy, SciPy e GDAL do ambiente QGIS.
 author=Ivan Pereira Marques
 email=
 category=Vector

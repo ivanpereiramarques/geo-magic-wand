@@ -1,3 +1,4 @@
+from .i18n import text
 """Partition polygons by original vector lines, without a raster exclusion strip.
 
 QGIS/GEOS nodes the original linework with the polygon rings before polygonizing.
@@ -17,22 +18,22 @@ def partition(body, lines, res):
         if not relevant:
             result.append((part,[part])); continue
         net=QgsGeometry.unaryUnion(_boundary_lines(part)+relevant)
-        if net.isEmpty(): raise ValueError('Não foi possível conectar a rede estrutural.')
+        if net.isEmpty(): raise ValueError(text('Could not connect the structural network.'))
         faces=[]
         for f in _polygon_parts(QgsGeometry.polygonize([net])):
             if f.area()<=ae: continue
             # GEOS may also polygonize holes or exterior closed linework.
             if f.difference(part).area()>max(ae,f.area()*1e-9): continue
-            if not f.isGeosValid(): raise ValueError('Face estrutural inválida.')
+            if not f.isGeosValid(): raise ValueError(text('Invalid structural face.'))
             faces.append(f)
-        if not faces: raise ValueError('Não foi possível dividir a geometria pela estrutura.')
+        if not faces: raise ValueError(text('Could not split the geometry along the structure.'))
         if len(faces)==1 and part.symDifference(faces[0]).area()<=max(ae,part.area()*1e-9):
             # Dangling lines do not cut a face; keep the original, no gap.
             result.append((part,[part])); continue
         cover=QgsGeometry.unaryUnion(faces)
         eps=max(ae,part.area()*1e-9)
         if cover.isEmpty() or part.symDifference(cover).area()>eps or sum(f.area() for f in faces)-cover.area()>eps:
-            raise ValueError('Divisão estrutural não cobre o polígono sem lacunas/sobreposições.')
+            raise ValueError(text('The structural partition leaves gaps or overlaps in the polygon.'))
         result.append((part,faces))
     return result
 
@@ -41,10 +42,10 @@ def clicked_faces(body, lines, point, res):
     """One seed selects one face of the connected candidate; no artificial tips."""
     eps=max(.00001,res*1e-7)
     if any(l.distance(point)<=eps for l in lines):
-        raise ValueError('Clique ligeiramente de um lado da estrutura, não sobre a linha.')
+        raise ValueError(text('Click slightly to one side of the structure, away from the line.'))
     hits=[f for _,faces in partition(body,lines,res) for f in faces if f.intersects(point)]
     if len(hits)!=1:
-        raise ValueError('Não foi possível identificar unicamente o lado clicado.')
+        raise ValueError(text('Could not uniquely identify the clicked side.'))
     return hits[0]
 
 
@@ -67,13 +68,13 @@ def finish_cut(body, raw, support, lines, res, centres=None, anchors=None):
         for point in anchors:
             hits=[i for i,f in enumerate(candidates) if f.intersects(point)]
             if len(hits)>1:
-                raise ValueError('Semente sobre limite estrutural final; clique ligeiramente para o lado desejado.')
+                raise ValueError(text('Seed on the final structural boundary. Click slightly to the desired side.'))
             if hits:
                 chosen.add(hits[0]); continue
             # Finishing can move an outer contact off a seed. Do not authorize
             # a different face across a fault merely because it is closer.
             # Prefer fail closed over an arbitrary cross-fault assignment.
-            raise ValueError('Acabamento excluiu um ponto de seleção. Reduza a simplificação/suavização e recalcule.')
+            raise ValueError(text('Finishing excluded a selection point. Reduce simplification or smoothing and recalculate.'))
         out=[f for i,f in enumerate(candidates) if i in chosen]
         cuts=sum(len(fs)>1 for _,fs in partitions)
         return out,cuts,len(candidates)-len(out),0
@@ -90,7 +91,7 @@ def finish_cut(body, raw, support, lines, res, centres=None, anchors=None):
             eligible=[faces[max(range(len(faces)),key=lambda i:overlaps[i])]]
             ambiguous+=1
         out.extend(eligible); removed+=len(faces)-len(eligible)
-    if not out: raise ValueError('Corte vetorial não deixou nenhuma face selecionada.')
+    if not out: raise ValueError(text('Vector cutting left no selected faces.'))
     return out,cuts,removed,ambiguous
 
 
@@ -195,7 +196,7 @@ def finish_independent_block(body, support, lines, res, anchors, finish, polygon
             return parts,factor,max(cuts,dc,pc,fc),max(removed,dr,pr,fr)
         except ValueError:
             continue
-    raise ValueError('Não foi possível finalizar este bloco sem perder a seleção ou violar o corte. Reduza a célula de trabalho se o canto for subpixel.')
+    raise ValueError(text('Could not finish this block while retaining the selection and respecting the cut. Reduce the cell size for subpixel corners.'))
 
 
 def close_neighbor_gaps(candidate, body, occupied, res, extra, polygon_only):

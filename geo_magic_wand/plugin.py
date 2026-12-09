@@ -1,3 +1,4 @@
+from .i18n import install, remove, text
 from functools import wraps
 from time import perf_counter
 from .raster_work import measure, prepare_rasters, PreparationCanceled
@@ -11,12 +12,12 @@ from .barrier_graph import blocked_links, reachable, component_labels
 from .advanced import morphology, remove_component, similarity, contact_cost, route
 from .structural import manual_exact, recover_barrier_cells, protect_finish, finish_components, finish_exact_faces, soften_junctions
 from scipy import ndimage as ndi
-from .presets import DEFAULTS, PROFILES, MODE_TOLERANCES
+from .presets import DEFAULTS, profile_options, MODE_TOLERANCES
 from .geometry_tools import SCALES, cut_keep, stats_rows
 from .grid_plan import plan_grid, same_grid
 import numpy as np
 from osgeo import gdal, ogr, osr
-from qgis.PyQt.QtCore import Qt, QTimer, QSettings, QSize
+from qgis.PyQt.QtCore import Qt, QTimer, QSettings, QSize, QLocale
 from .compat import (GEOMETRY, WKB, LAYER_FILTER, DISTANCE_METERS, FIELD_PROVIDER,
     FIELD_EDIT, CONSTRAINT_UNIQUE, SNAP_CLOSEST, FIELD_INT, FIELD_DOUBLE)
 from qgis.PyQt.QtGui import QColor, QIcon
@@ -36,7 +37,7 @@ from qgis.analysis import QgsGeometrySnapper
 from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, expanded_history
 
 MAX_CELLS = 3000000
-PLUGIN_VERSION = '0.6.24'
+PLUGIN_VERSION = '0.6.25'
 
 
 def spin(lo, hi, val, suffix='', step=1):
@@ -84,7 +85,7 @@ def work_crs(canvas, k):
     for crs in (canvas.mapSettings().destinationCrs(),k.crs()):
         if crs.isValid() and not crs.isGeographic() and crs.mapUnits()==DISTANCE_METERS:
             return crs
-    raise ValueError('Defina o CRS do projeto como um CRS projetado em metros (ex.: UTM da área).')
+    raise ValueError(text('Set the project CRS to a projected CRS in metres, such as the local UTM zone.'))
 
 
 def to_extent(rect, src, dst):
@@ -92,7 +93,7 @@ def to_extent(rect, src, dst):
 
 
 def performance(message):
-    QgsMessageLog.logMessage(message, 'Geo Magic Wand · desempenho', Qgis.MessageLevel.Info)
+    QgsMessageLog.logMessage(message, text('Geo Magic Wand · performance'), Qgis.MessageLevel.Info)
 
 
 def timed(stage):
@@ -101,7 +102,7 @@ def timed(stage):
         def measured(*args, **kwargs):
             records = []
             try:
-                with measure(records, stage):
+                with measure(records, text(stage)):
                     return function(*args, **kwargs)
             finally:
                 performance(records[0])
@@ -111,7 +112,7 @@ def timed(stage):
 
 def raster_source(layer, band):
     if not layer.crs().isValid():
-        raise ValueError('Raster sem CRS válido: ' + layer.name())
+        raise ValueError(text('Raster has no valid CRS: ') + layer.name())
     return layer.source(), layer.name(), layer.crs().toWkt(), band
 
 
@@ -130,11 +131,11 @@ def memory_raster(grid):
 def geometries(layer, grid, selected=False, exclude=None):
     if layer is None: return []
     crs=grid[-1]
-    if not layer.crs().isValid(): raise ValueError('Camada vetorial sem CRS válido: '+layer.name())
+    if not layer.crs().isValid(): raise ValueError(text('Vector layer has no valid CRS: ')+layer.name())
     rect=QgsRectangle(*grid[:4]); query=to_extent(rect,crs,layer.crs())
     req=QgsFeatureRequest().setFilterRect(query).setNoAttributes()
     if selected and not layer.selectedFeatureCount():
-        raise ValueError('Selecione as estruturas desejadas na camada ou desmarque “somente selecionadas”.')
+        raise ValueError(text('Select structures in the layer or clear the selected-only option.'))
     ids=set(layer.selectedFeatureIds()) if selected else None
     tr=transform(layer.crs(),crs) if layer.crs()!=crs else None
     out=[]
@@ -160,7 +161,7 @@ def rasterize(geoms,grid,all_touched=True):
         if og is None: continue
         f=ogr.Feature(lyr.GetLayerDefn()); f.SetGeometry(og); lyr.CreateFeature(f)
     code=gdal.RasterizeLayer(d,[1],lyr,burn_values=[1],options=['ALL_TOUCHED=TRUE'] if all_touched else [])
-    if code!=0: raise ValueError('Falha ao rasterizar geometrias.')
+    if code!=0: raise ValueError(text('Could not rasterize the geometries.'))
     return d.ReadAsArray().astype(bool)
 
 
@@ -168,11 +169,11 @@ def polygonize(mask,grid):
     d=memory_raster(grid); b=d.GetRasterBand(1); b.WriteArray(mask.astype(np.uint8))
     v=ogr.GetDriverByName('Memory').CreateDataSource('')
     lyr=v.CreateLayer('polygons',None,ogr.wkbPolygon)
-    if gdal.Polygonize(b,b,lyr,-1,[],callback=None)!=0: raise ValueError('Falha na poligonização GDAL.')
+    if gdal.Polygonize(b,b,lyr,-1,[],callback=None)!=0: raise ValueError(text('GDAL polygonization failed.'))
     gs=[]
     for f in lyr:
         g=QgsGeometry(); g.fromWkb(bytes(f.GetGeometryRef().ExportToWkb())); gs.append(g)
-    if not gs: raise ValueError('Nenhum polígono produzido.')
+    if not gs: raise ValueError(text('No polygon was produced.'))
     return QgsGeometry.unaryUnion(gs) if len(gs)>1 else gs[0]
 
 
@@ -186,7 +187,7 @@ def polygon_only(g):
 
 def snap_lines(g,lines,crs,tol):
     if not lines or tol<=0: return g,False
-    lyr=QgsVectorLayer('MultiLineString','Referência estrutural','memory'); lyr.setCrs(crs)
+    lyr=QgsVectorLayer('MultiLineString',text('Structural reference'),'memory'); lyr.setCrs(crs)
     fs=[]
     for line in lines:
         x=QgsGeometry(line); x.convertToMultiType(); f=QgsFeature(); f.setGeometry(x); fs.append(f)
@@ -207,7 +208,7 @@ def polygonize_labels(labels,grid):
     src=gdal.GetDriverByName('MEM').Create('',nx,ny,1,gdal.GDT_Int32); src.SetGeoTransform(d.GetGeoTransform()); src.SetProjection(d.GetProjection())
     b=src.GetRasterBand(1); b.WriteArray(labels); mask=d.GetRasterBand(1); mask.WriteArray((labels>0).astype(np.uint8))
     v=ogr.GetDriverByName('Memory').CreateDataSource(''); lyr=v.CreateLayer('domains',None,ogr.wkbPolygon); lyr.CreateField(ogr.FieldDefn('class_id',ogr.OFTInteger))
-    if gdal.Polygonize(b,mask,lyr,0,[],callback=None)!=0: raise ValueError('Falha ao poligonizar AutoMap.')
+    if gdal.Polygonize(b,mask,lyr,0,[],callback=None)!=0: raise ValueError(text('Could not polygonize the AutoMap result.'))
     result=[]
     for f in lyr:
         g=QgsGeometry(); g.fromWkb(bytes(f.GetGeometryRef().ExportToWkb())); g=polygon_only(g)
@@ -265,6 +266,7 @@ class WandTool(QgsMapTool):
 
 class GeoMagicWand:
     def __init__(self,iface):
+        self.translator=install()
         self.raster_task=None
         self.iface=iface; self.canvas=iface.mapCanvas(); self.dock=None; self.tool=None; self.previous_tool=None
         self.context=None; self.history=None; self.context_dirty=False; self.aoi=None; self.aoi_band=None; self.draw_mode=False; self.aoi_points=[]; self.append_seed=False
@@ -288,6 +290,7 @@ class GeoMagicWand:
         if self.dock is not None:
             self.iface.removeDockWidget(self.dock); self.dock.deleteLater(); self.dock=None
         self.iface.removePluginMenu('&Geo Magic Wand',self.action); self.iface.removeToolBarIcon(self.action)
+        remove(self.translator)
 
     def show(self):
         if self.dock is None: self.build()
@@ -297,83 +300,89 @@ class GeoMagicWand:
         self.dock=QDockWidget('Geo Magic Wand '+PLUGIN_VERSION,self.iface.mainWindow()); self.dock.setObjectName('GeoMagicWandDock')
         scroll=WandScrollArea(); scroll.setWidgetResizable(True); base=QWidget(); layout=QVBoxLayout(base); form=QFormLayout()
         layout.setContentsMargins(4,4,4,4); layout.setSpacing(3)
-        settings=QHBoxLayout(); self.reset_settings=QPushButton('Restaurar padrões'); self.reset_settings.setToolTip('Restaura parâmetros e tolerâncias dos modos, e pesos ativos para 100, sem apagar camadas, área, barreiras ou histórico.'); self.reset_settings.clicked.connect(lambda: self.apply_settings('Padrão',reset=True)); settings.addWidget(self.reset_settings);
-        inputs_box=QGroupBox('Rasters de entrada'); inputs_layout=QVBoxLayout(inputs_box); self.raster_form=QFormLayout(); inputs_layout.addLayout(self.raster_form)
-        hint=QLabel('Camada | banda | peso (0 desativa)'); hint.setWordWrap(True); inputs_layout.addWidget(hint)
+        settings=QHBoxLayout(); self.reset_settings=QPushButton(text('Restore defaults')); self.reset_settings.setToolTip(text('Restore parameters and mode tolerances and reset active weights to 100. Keep layers, work area, barriers and history.')); self.reset_settings.clicked.connect(lambda: self.apply_settings(text('Default'),reset=True)); settings.addWidget(self.reset_settings);
+        inputs_box=QGroupBox(text('Input rasters')); inputs_layout=QVBoxLayout(inputs_box); self.raster_form=QFormLayout(); inputs_layout.addLayout(self.raster_form)
+        hint=QLabel(text('Layer | band | weight (0 disables)')); hint.setWordWrap(True); inputs_layout.addWidget(hint)
         self.base_inputs=[]; self.extra=[]
-        self.add=QPushButton('+ Adicionar raster'); self.add.clicked.connect(self.add_raster); inputs_layout.addWidget(self.add); layout.addWidget(inputs_box)
+        self.add=QPushButton(text('+ Add raster')); self.add.clicked.connect(self.add_raster); inputs_layout.addWidget(self.add); layout.addWidget(inputs_box)
         self.add_raster()
-        self.grid_info=QLabel('Última grade: —'); self.grid_info.setWordWrap(True);
-        profiles=QHBoxLayout(); self.profile=QComboBox(); self.profile.addItems(list(PROFILES)); profiles.addWidget(self.profile,1); apply_profile=QPushButton('Aplicar perfil'); apply_profile.setToolTip('Muda apenas o método e recupera a tolerância memorizada desse modo.'); apply_profile.clicked.connect(lambda: self.apply_profile(self.profile.currentText())); profiles.addWidget(apply_profile);
+        self.grid_info=QLabel(text('Last grid: —')); self.grid_info.setWordWrap(True);
+        profiles=QHBoxLayout(); self.profile=QComboBox();
+        for key, (label, _) in profile_options().items():
+            self.profile.addItem(label, key)
+        profiles.addWidget(self.profile,1); apply_profile=QPushButton(text('Apply profile')); apply_profile.setToolTip(text('Switch the method and restore the tolerance saved for that mode.')); apply_profile.clicked.connect(lambda: self.apply_profile(self.profile.currentData())); profiles.addWidget(apply_profile);
         layout.addLayout(form)
-        self.grow_mode=QComboBox(); self.grow_mode.addItems(['Valores semelhantes','Similaridade relativa','Proporções semelhantes','Anomalia alta','Anomalia baixa']); form.addRow('Modo de seleção',self.grow_mode); self.grow_mode.setToolTip('Proporções: canais positivos. Anomalia: tolerância é a fração entre semente e fundo; 80–95% tende a incluir as bordas. Se a semente não superar o fundo, usa similaridade com tolerância de até 15%.')
-        self.tol=spin(1,100,15,'%'); self.tol_slider=QSlider(Qt.Orientation.Horizontal); self.tol_slider.setRange(1,100); self.tol_slider.setValue(self.tol.value()); tr=QHBoxLayout(); tr.addWidget(self.tol_slider,1); tr.addWidget(self.tol); form.addRow('Tolerância',tr)
-        limits=section('Condicionantes dos contatos'); lf=QFormLayout(limits); layout.addWidget(limits)
-        self.sl=selector(LAYER_FILTER.RasterLayer,True); lf.addRow('Raster auxiliar (opcional)',self.sl); self.sl.setToolTip('Ex.: slope, curvatura, tilt ou gradiente radiométrico. A rotina atual usa o gradiente do raster auxiliar.')
+        self.grow_mode=QComboBox(); self.grow_mode.addItems([text('Similar values'),text('Relative similarity'),text('Similar proportions'),text('High anomaly'),text('Low anomaly')]); form.addRow(text('Selection mode'),self.grow_mode); self.grow_mode.setToolTip(text('Proportions use positive channels. For anomalies, tolerance sets the fraction between the seed and background. Values of 80–95% tend to include the margins. If the seed lacks the requested contrast, similarity uses a tolerance of up to 15%.'))
+        self.tol=spin(1,100,15,'%'); self.tol_slider=QSlider(Qt.Orientation.Horizontal); self.tol_slider.setRange(1,100); self.tol_slider.setValue(self.tol.value()); tr=QHBoxLayout(); tr.addWidget(self.tol_slider,1); tr.addWidget(self.tol); form.addRow(text('Tolerance'),tr)
+        limits=section(text('Contact constraints')); lf=QFormLayout(limits); layout.addWidget(limits)
+        self.sl=selector(LAYER_FILTER.RasterLayer,True); lf.addRow(text('Auxiliary raster (optional)'),self.sl); self.sl.setToolTip(text('Use slope, curvature, tilt derivative or a radiometric gradient. Contact adjustment uses the gradient of the auxiliary raster.'))
 
-        self.lines=selector(LAYER_FILTER.LineLayer,True); lf.addRow('Barreiras vetoriais (opcional)',self.lines); self.lines.setToolTip('Linhas de falhas, contatos ou outras barreiras. Corte vetorial exato por padrão.')
-        ar2=QHBoxLayout(); drawline=QPushButton('Desenhar barreira'); drawline.clicked.connect(self.start_barrier); erase_line=QPushButton('Limpar barreiras'); erase_line.clicked.connect(self.erase_barriers); ar2.addWidget(drawline); ar2.addWidget(erase_line); lf.addRow(ar2)
-        dest_box=section('Área e destino'); df=QFormLayout(dest_box); layout.addWidget(dest_box)
-        self.area=selector(LAYER_FILTER.PolygonLayer,True); df.addRow('Área de trabalho (opcional)',self.area)
-        ar=QHBoxLayout(); draw=QPushButton('Desenhar área'); draw.clicked.connect(self.start_aoi); erase=QPushButton('Remover desenho'); erase.clicked.connect(self.erase_aoi); ar.addWidget(draw); ar.addWidget(erase); df.addRow(ar)
-        self.dest=selector(LAYER_FILTER.PolygonLayer,True); df.addRow('Camada de destino',self.dest)
-        self.no_overlap=QCheckBox('Respeitar polígonos existentes'); self.no_overlap.setChecked(True); df.addRow(self.no_overlap)
-        self.attr_mode=QComboBox(); self.attr_mode.addItems(['Abrir formulário','Copiar da feição selecionada + formulário','Copiar da última inserida + formulário','Inserir sem formulário']); df.addRow('Atributos ao confirmar',self.attr_mode)
-        self.attr_mode.setToolTip('Aplica-se apenas a novos polígonos. Para copiar da selecionada, selecione exatamente uma feição na camada de destino. Chaves, campos únicos, somente leitura e campos com valor padrão não são copiados. O formulário nativo permite conferir e editar os demais campos.')
-        finish=section('Acabamento cartográfico'); ff=QFormLayout(finish); layout.addWidget(finish)
-        self.scale=QComboBox(); self.scale.addItems(list(SCALES)); self.scale.setCurrentText('Personalizado'); self.scale.activated.connect(self.apply_scale); ff.addRow('Escala cartográfica',self.scale); self.scale.setToolTip('Sugestões editáveis; não altera a tolerância ou resolução.')
-        self.simpl=QDoubleSpinBox(); self.simpl.setRange(0,500); self.simpl.setDecimals(1); self.simpl.setValue(DEFAULTS['simpl']); self.simpl.setSuffix(' m'); self.simpl.setSingleStep(5); ff.addRow('Simplificação',self.simpl)
+        self.lines=selector(LAYER_FILTER.LineLayer,True); lf.addRow(text('Vector barriers (optional)'),self.lines); self.lines.setToolTip(text('Fault traces, contacts or other barriers. Exact vector cutting is the default.'))
+        ar2=QHBoxLayout(); drawline=QPushButton(text('Draw barrier')); drawline.clicked.connect(self.start_barrier); erase_line=QPushButton(text('Clear barriers')); erase_line.clicked.connect(self.erase_barriers); ar2.addWidget(drawline); ar2.addWidget(erase_line); lf.addRow(ar2)
+        dest_box=section(text('Work area and output')); df=QFormLayout(dest_box); layout.addWidget(dest_box)
+        self.area=selector(LAYER_FILTER.PolygonLayer,True); df.addRow(text('Work area (optional)'),self.area)
+        ar=QHBoxLayout(); draw=QPushButton(text('Draw area')); draw.clicked.connect(self.start_aoi); erase=QPushButton(text('Clear drawn area')); erase.clicked.connect(self.erase_aoi); ar.addWidget(draw); ar.addWidget(erase); df.addRow(ar)
+        self.dest=selector(LAYER_FILTER.PolygonLayer,True); df.addRow(text('Target layer'),self.dest)
+        self.no_overlap=QCheckBox(text('Respect existing polygons')); self.no_overlap.setChecked(True); df.addRow(self.no_overlap)
+        self.attr_mode=QComboBox(); self.attr_mode.addItems([text('Open form'),text('Copy selected feature and open form'),text('Copy last inserted feature and open form'),text('Insert without form')]); df.addRow(text('Feature attributes'),self.attr_mode)
+        self.attr_mode.setToolTip(text('For new polygons. To copy a selected feature, select exactly one in the target layer. Keys, unique fields, read-only fields and fields with defaults are excluded. Review the remaining attributes in the native QGIS form.'))
+        finish=section(text('Cartographic finishing')); ff=QFormLayout(finish); layout.addWidget(finish)
+        self.scale=QComboBox(); self.scale.addItem(text('Custom'), None);
+        for n in SCALES:
+            self.scale.addItem('1:'+QLocale().toString(n), n)
+        self.scale.activated.connect(self.apply_scale); ff.addRow(text('Map scale'),self.scale); self.scale.setToolTip(text('Editable suggestions. Tolerance and resolution stay unchanged.'))
+        self.simpl=QDoubleSpinBox(); self.simpl.setRange(0,500); self.simpl.setDecimals(1); self.simpl.setValue(DEFAULTS['simpl']); self.simpl.setSuffix(' m'); self.simpl.setSingleStep(5); ff.addRow(text('Simplification'),self.simpl)
         self.smooth=QSlider(Qt.Orientation.Horizontal); self.smooth.setRange(0,5); self.smooth.setValue(DEFAULTS['smooth']); self.smooth.setTickPosition(QSlider.TickPosition.TicksBelow); self.smooth.setTickInterval(1)
         self.smooth_hint=QLabel(); self.smooth_hint.setMinimumWidth(45)
-        def describe_smooth(value): self.smooth_hint.setText(['Nenhuma','Leve','Moderada','Média','Forte','Muito forte'][value]+f' ({value})')
-        describe_smooth(self.smooth.value()); self.smooth.valueChanged.connect(describe_smooth); sh=QHBoxLayout(); sh.addWidget(self.smooth,1); sh.addWidget(self.smooth_hint); form.addRow('Suavização',sh); self.smooth.setToolTip('0 a 5 iterações. Mais iterações arredondam os contatos livres; o encaixe estrutural continua protegido.')
-        self.holes=QDoubleSpinBox(); self.holes.setDecimals(3); self.holes.setRange(0,100000); self.holes.setSuffix(' ha'); self.holes.setValue(DEFAULTS['holes']); ff.addRow('Preencher vazios até',self.holes)
-        self.islands=QDoubleSpinBox(); self.islands.setDecimals(3); self.islands.setRange(0,100000); self.islands.setSuffix(' ha'); self.islands.setValue(DEFAULTS['islands']); ff.addRow('Remover ilhas menores que',self.islands)
-        self.advanced_panel=section('Configurações avançadas')
+        def describe_smooth(value): self.smooth_hint.setText([text('None'),text('Light'),text('Moderate'),text('Medium'),text('Strong'),text('Very strong')][value]+f' ({value})')
+        describe_smooth(self.smooth.value()); self.smooth.valueChanged.connect(describe_smooth); sh=QHBoxLayout(); sh.addWidget(self.smooth,1); sh.addWidget(self.smooth_hint); form.addRow(text('Smoothing'),sh); self.smooth.setToolTip(text('Use 0 to 5 iterations. More iterations round unconstrained contacts while preserving alignment with structures.'))
+        self.holes=QDoubleSpinBox(); self.holes.setDecimals(3); self.holes.setRange(0,100000); self.holes.setSuffix(' ha'); self.holes.setValue(DEFAULTS['holes']); ff.addRow(text('Fill holes up to'),self.holes)
+        self.islands=QDoubleSpinBox(); self.islands.setDecimals(3); self.islands.setRange(0,100000); self.islands.setSuffix(' ha'); self.islands.setValue(DEFAULTS['islands']); ff.addRow(text('Remove islands smaller than'),self.islands)
+        self.advanced_panel=section(text('Advanced settings'))
         apl=QVBoxLayout(self.advanced_panel); af0=QFormLayout(); apl.addLayout(profiles); apl.addLayout(settings); apl.addLayout(af0); apl.addWidget(self.grid_info)
         layout.addWidget(self.advanced_panel)
-        saved=QHBoxLayout(); store=QPushButton('Salvar preset'); load=QPushButton('Carregar'); delete=QPushButton('Excluir'); saved.addWidget(store); saved.addWidget(load); saved.addWidget(delete); apl.addLayout(saved)
+        saved=QHBoxLayout(); store=QPushButton(text('Save preset')); load=QPushButton(text('Load')); delete=QPushButton(text('Delete')); saved.addWidget(store); saved.addWidget(load); saved.addWidget(delete); apl.addLayout(saved)
         store.clicked.connect(self.save_custom); load.clicked.connect(self.load_custom); delete.clicked.connect(self.delete_custom)
-        self.norm=QComboBox(); self.norm.addItems(['Linear (P02–P98)','Asinh + P02–P98 (comprime valores altos)']); af0.addRow('Normalização',self.norm)
-        self.radius=spin(0,5,1,' px'); af0.addRow('Raio da mediana local',self.radius)
-        self.bg=spin(1,99,70,'%'); af0.addRow('Percentil de fundo (anomalia)',self.bg)
-        self.filter=QComboBox(); self.filter.addItems(['Sem filtro','Mediana','Gaussiano']); af0.addRow('Filtro de entrada',self.filter)
-        self.filter_radius=spin(1,8,1,' px'); self.filter_radius.setSpecialValueText('Auto (1 px)'); af0.addRow('Raio do filtro',self.filter_radius)
-        self.cell=spin(0,2000,0,' m',10); self.cell.setSpecialValueText('Auto (adaptativa)'); self.cell.setToolTip('Auto usa a resolução do primeiro raster, aumentando a célula quando a área ultrapassa o limite. A resolução efetiva é exibida no topo. Shift/Ctrl e histórico mantêm a grade fixa. Clique normal reavalia a extensão atual.'); af0.addRow('Célula de trabalho',self.cell)
-        self.sw=spin(0,100,70,'%'); af0.addRow('Influência do raster auxiliar',self.sw)
-        self.sd=spin(0,2000,150,' m',25); af0.addRow('Faixa de ajuste do contato',self.sd)
-        self.selected=QCheckBox('Somente estruturas selecionadas'); af0.addRow(self.selected)
+        self.norm=QComboBox(); self.norm.addItems([text('Linear (P02–P98)'),text('Asinh + P02–P98 (compress high values)')]); af0.addRow(text('Normalization'),self.norm)
+        self.radius=spin(0,5,1,' px'); af0.addRow(text('Local median radius'),self.radius)
+        self.bg=spin(1,99,70,'%'); af0.addRow(text('Background percentile (anomalies)'),self.bg)
+        self.filter=QComboBox(); self.filter.addItems([text('No filter'),text('Median'),text('Gaussian')]); af0.addRow(text('Input filter'),self.filter)
+        self.filter_radius=spin(1,8,1,' px'); self.filter_radius.setSpecialValueText(text('Auto (1 px)')); af0.addRow(text('Filter radius'),self.filter_radius)
+        self.cell=spin(0,2000,0,' m',10); self.cell.setSpecialValueText(text('Auto (adaptive)')); self.cell.setToolTip(text("Auto starts at the first raster's resolution and increases the cell size when the area exceeds the grid limit. The grid summary shows the effective resolution. Shift/Ctrl and history retain the grid. A plain click reassesses the extent.")); af0.addRow(text('Working cell size'),self.cell)
+        self.sw=spin(0,100,70,'%'); af0.addRow(text('Auxiliary raster influence'),self.sw)
+        self.sd=spin(0,2000,150,' m',25); af0.addRow(text('Contact adjustment distance'),self.sd)
+        self.selected=QCheckBox(text('Selected structures only')); af0.addRow(self.selected)
         # Preserve internal mode indices for the 0.6.16 geometry code. Legacy modes are no longer selectable.
-        self.mode=QComboBox(self.advanced_panel); self.mode.addItems(['Ignorar','Barreira + snap','Atração (snap)','Corte vetorial']); self.mode.setCurrentIndex(3); self.mode.hide()
-        self.use_structure=QCheckBox('Usar barreiras vetoriais'); self.use_structure.setChecked(True); af0.addRow(self.use_structure)
+        self.mode=QComboBox(self.advanced_panel); self.mode.addItems([text('Ignore'),text('Barrier and snap'),text('Attraction (snap)'),text('Vector cut')]); self.mode.setCurrentIndex(3); self.mode.hide()
+        self.use_structure=QCheckBox(text('Use vector barriers')); self.use_structure.setChecked(True); af0.addRow(self.use_structure)
         self.use_structure.toggled.connect(lambda yes:self.mode.setCurrentIndex(3 if yes else 0)); self.mode.currentIndexChanged.connect(lambda i:self.use_structure.setChecked(i!=0))
         self.st=spin(0,2000,300,' m',25); self.st.setParent(self.advanced_panel); self.st.hide()  # parâmetro legado interno
-        self.neighbor=spin(0,500,0,' m',5); af0.addRow('Alcance extra junto a vizinhos',self.neighbor); self.neighbor.setToolTip('0 m: correção automática até uma célula. Valores maiores ampliam o alcance sem alterar vizinhos.')
-        self.area_selected=QCheckBox('Usar só áreas selecionadas'); af0.addRow(self.area_selected)
-        interactive=section('Ferramentas de edição e prévia'); il=QVBoxLayout(interactive); af=QFormLayout(); il.addLayout(af); layout.addWidget(interactive)
-        self.brush=QCheckBox('Pincel manual (arraste)'); af.addRow(self.brush)
-        self.brush_remove=QCheckBox('Pincel remove (ou Ctrl)'); af.addRow(self.brush_remove)
-        self.brush_radius=spin(1,5000,75,' m',10); af.addRow('Raio do pincel',self.brush_radius)
-        actions=QHBoxLayout(); self.pick=QPushButton('Selecionar'); self.pick.setToolTip('Clique para iniciar uma seleção'); self.pick.clicked.connect(lambda: self.start_tool(False)); actions.addWidget(self.pick)
-        self.more=QPushButton('Acrescentar'); self.more.setToolTip('Acrescentar à seleção (Shift + clique)'); self.more.clicked.connect(lambda: self.start_tool(True)); actions.addWidget(self.more)
-        h=QHBoxLayout(); self.undo=QPushButton('Desfazer'); self.redo=QPushButton('Refazer'); self.undo.clicked.connect(lambda: self.history_step(-1)); self.redo.clicked.connect(lambda: self.history_step(1)); h.addWidget(self.undo); h.addWidget(self.redo); actions.addLayout(h)
-        self.reset_window=QPushButton('Nova seleção / atualizar janela'); self.reset_window.clicked.connect(self.reset_work_window); il.addWidget(self.reset_window)
-        self.live=QCheckBox('Recalcular ao ajustar tolerância'); self.live.setChecked(True); self.live.setToolTip('Desmarque para mudar apenas a tolerância do próximo clique, sem modificar o anterior.'); il.addWidget(self.live)
+        self.neighbor=spin(0,500,0,' m',5); af0.addRow(text('Extra reach near neighbours'),self.neighbor); self.neighbor.setToolTip(text('At 0 m, automatic correction extends up to one cell. Larger values extend the search while retaining neighbouring polygons.'))
+        self.area_selected=QCheckBox(text('Use selected areas only')); af0.addRow(self.area_selected)
+        interactive=section(text('Editing and preview tools')); il=QVBoxLayout(interactive); af=QFormLayout(); il.addLayout(af); layout.addWidget(interactive)
+        self.brush=QCheckBox(text('Brush (drag)')); af.addRow(self.brush)
+        self.brush_remove=QCheckBox(text('Subtract with brush (or Ctrl)')); af.addRow(self.brush_remove)
+        self.brush_radius=spin(1,5000,75,' m',10); af.addRow(text('Brush radius'),self.brush_radius)
+        actions=QHBoxLayout(); self.pick=QPushButton(text('Select')); self.pick.setToolTip(text('Click to start a selection')); self.pick.clicked.connect(lambda: self.start_tool(False)); actions.addWidget(self.pick)
+        self.more=QPushButton(text('Add')); self.more.setToolTip(text('Add to selection (Shift + click)')); self.more.clicked.connect(lambda: self.start_tool(True)); actions.addWidget(self.more)
+        h=QHBoxLayout(); self.undo=QPushButton(text('Undo')); self.redo=QPushButton(text('Redo')); self.undo.clicked.connect(lambda: self.history_step(-1)); self.redo.clicked.connect(lambda: self.history_step(1)); h.addWidget(self.undo); h.addWidget(self.redo); actions.addLayout(h)
+        self.reset_window=QPushButton(text('New selection / refresh window')); self.reset_window.clicked.connect(self.reset_work_window); il.addWidget(self.reset_window)
+        self.live=QCheckBox(text('Recalculate on tolerance change')); self.live.setChecked(True); self.live.setToolTip(text('Clear to apply tolerance changes to the next click only.')); il.addWidget(self.live)
         self.tol_slider.valueChanged.connect(self.tol.setValue); self.tol.valueChanged.connect(self.tol_slider.setValue)
         self.live_timer=QTimer(self.dock); self.live_timer.setSingleShot(True); self.live_timer.setInterval(350); self.live_timer.timeout.connect(self.recalculate_last); self.tol.valueChanged.connect(self.remember_tolerance); self.tol.valueChanged.connect(self.schedule_last); self.grow_mode.currentIndexChanged.connect(self.change_grow_mode)
-        self.recalc=QPushButton('Atualizar acabamento da prévia'); self.recalc.clicked.connect(self.calculate); il.addWidget(self.recalc)
-        stats=QPushButton('Estatísticas'); stats.clicked.connect(self.show_stats)
+        self.recalc=QPushButton(text('Update preview geometry')); self.recalc.clicked.connect(self.calculate); il.addWidget(self.recalc)
+        stats=QPushButton(text('Statistics')); stats.clicked.connect(self.show_stats)
         h=QHBoxLayout()
-        for label,mode in [('Laço + adicionar','lasso_add'),('Laço − retirar','lasso_subtract')]:
+        for label,mode in [(text('Lasso + add'),'lasso_add'),(text('Lasso − subtract'),'lasso_subtract')]:
             b=QPushButton(label); b.clicked.connect(lambda checked=False,mode=mode:self.start_edit_draw(mode)); h.addWidget(b)
         il.addLayout(h)
-        stats_export=QPushButton('Exportar estatísticas (CSV)'); stats_export.clicked.connect(self.export_stats); il.addWidget(stats_export)
+        stats_export=QPushButton(text('Export statistics (CSV)')); stats_export.clicked.connect(self.export_stats); il.addWidget(stats_export)
         # Keep optional mask export in advanced options rather than a separate tab.
-        b=QPushButton('Exportar máscara da prévia (GeoTIFF)'); b.clicked.connect(self.export_mask); apl.addWidget(b)
-        color=QPushButton('Cor da prévia'); color.clicked.connect(self.choose_preview_color); il.addWidget(color)
-        self.opacity=spin(0,100,22,'%'); af.addRow('Opacidade da prévia',self.opacity); self.opacity.valueChanged.connect(self.update_preview_style)
-        self.show_seeds=QCheckBox('Mostrar cliques da sessão'); il.addWidget(self.show_seeds); self.show_seeds.toggled.connect(self.render_seeds)
-        self.area_live=QLabel('Área da prévia: —');
+        b=QPushButton(text('Export preview mask (GeoTIFF)')); b.clicked.connect(self.export_mask); apl.addWidget(b)
+        color=QPushButton(text('Preview colour')); color.clicked.connect(self.choose_preview_color); il.addWidget(color)
+        self.opacity=spin(0,100,22,'%'); af.addRow(text('Preview opacity'),self.opacity); self.opacity.valueChanged.connect(self.update_preview_style)
+        self.show_seeds=QCheckBox(text('Show session clicks')); il.addWidget(self.show_seeds); self.show_seeds.toggled.connect(self.render_seeds)
+        self.area_live=QLabel(text('Preview area: —'));
         for w in (self.simpl,self.holes,self.islands): w.valueChanged.connect(self.mark_scale_custom)
         # Legacy algorithms retained internally for regression comparison, not exposed.
         legacy=QWidget(self.dock); legacy.hide()
@@ -381,9 +390,9 @@ class GeoMagicWand:
         self.morph_radius=spin(1,5000,100,' m',10); self.contact_width=spin(10,10000,300,' m',25); self.contact_closed=QCheckBox(); self.sim_threshold=spin(1,100,60,'%'); self.sim_min=QDoubleSpinBox(); self.sim_min.setRange(0,100000); self.sim_min.setValue(1)
         for w in (self.classes,self.passes,self.auto_min,self.morph_radius,self.contact_width,self.contact_closed,self.sim_threshold,self.sim_min): w.setParent(legacy); w.hide()
         # Footer outside scroll: keyboard shortcuts remain with the map tool.
-        self.save=QPushButton('Confirmar (Enter)'); self.save.clicked.connect(self.insert); self.save.setEnabled(False)
-        self.cancel=QPushButton('Cancelar (Esc)'); self.cancel.clicked.connect(self.cancel_preview)
-        self.status=QLabel('Pronto. Shift adiciona, Ctrl remove; Ctrl+Z/Y desfaz/refaz.'); self.status.setWordWrap(True); layout.addStretch()
+        self.save=QPushButton(text('Confirm (Enter)')); self.save.clicked.connect(self.insert); self.save.setEnabled(False)
+        self.cancel=QPushButton(text('Cancel (Esc)')); self.cancel.clicked.connect(self.cancel_preview)
+        self.status=QLabel(text('Ready. Shift adds, Ctrl subtracts. Ctrl+Z/Y undoes or redoes.')); self.status.setWordWrap(True); layout.addStretch()
         layout.insertLayout(layout.indexOf(limits), actions)
         layout.insertWidget(layout.indexOf(limits), self.area_live)
         for button, icon in ((self.undo, 'SP_ArrowBack'), (self.redo, 'SP_ArrowForward'),
@@ -419,13 +428,13 @@ class GeoMagicWand:
         if not self.applying_settings: self.scale.setCurrentIndex(0)
 
     def apply_scale(self,*args):
-        values=SCALES[self.scale.currentText()]
+        values=SCALES.get(self.scale.currentData())
         if values is None: return
         self.applying_settings=True
         try:
             self.simpl.setValue(values[0]); self.islands.setValue(values[1]); self.holes.setValue(values[2])
         finally: self.applying_settings=False
-        self.status.setText('Escala aplicada: parâmetros sugeridos, editáveis. Tolerância e célula mantidas.')
+        self.status.setText(text('Map scale applied. The suggested values are editable. Tolerance and cell size retained.'))
         if self.history is not None: self.calculate()
 
     def custom_profiles(self):
@@ -435,38 +444,39 @@ class GeoMagicWand:
         except (ValueError,TypeError): return {}
 
     def save_custom(self):
-        name,ok=QInputDialog.getText(self.dock,'Salvar preset','Nome do preset:')
+        name,ok=QInputDialog.getText(self.dock,text('Save preset'),text('Preset name:'))
         name=name.strip()
         if not ok or not name: return
         data=self.custom_profiles()
         if name in data:
-            answer,ok=QInputDialog.getItem(self.dock,'Substituir preset',f'Substituir {name}?',['Não','Sim'],0,False)
-            if not ok or answer!='Sim': return
+            from qgis.PyQt.QtWidgets import QMessageBox
+            answer=QMessageBox.question(self.dock,text('Replace preset'),text('Replace {0}?').format(name), QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes: return
         values={}
         for key in DEFAULTS:
             w=getattr(self,key)
             values[key]=w.isChecked() if isinstance(w,QCheckBox) else w.currentIndex() if isinstance(w,QComboBox) else w.value()
         data[name]=values
         QSettings().setValue('GeoMagicWand/customProfilesV05',json.dumps(data,ensure_ascii=False))
-        self.status.setText('Preset salvo neste perfil do QGIS. Camadas e pesos não são gravados.')
+        self.status.setText(text('Preset saved in this QGIS profile. Layer choices and weights are excluded from presets.'))
 
     def choose_custom(self,title):
         data=self.custom_profiles()
-        if not data: self.status.setText('Nenhum preset personalizado salvo.'); return None,data
-        name,ok=QInputDialog.getItem(self.dock,title,'Preset:',sorted(data),0,False)
+        if not data: self.status.setText(text('No custom presets saved.')); return None,data
+        name,ok=QInputDialog.getItem(self.dock,title,text('Preset:'),sorted(data),0,False)
         return (name if ok else None),data
 
     def load_custom(self):
-        name,data=self.choose_custom('Carregar preset')
+        name,data=self.choose_custom(text('Load preset'))
         if name is not None: self.apply_settings(name,data[name])
 
     def delete_custom(self):
-        name,data=self.choose_custom('Excluir preset')
+        name,data=self.choose_custom(text('Delete preset'))
         if name is not None:
-            del data[name]; QSettings().setValue('GeoMagicWand/customProfilesV05',json.dumps(data,ensure_ascii=False)); self.status.setText('Preset excluído.')
+            del data[name]; QSettings().setValue('GeoMagicWand/customProfilesV05',json.dumps(data,ensure_ascii=False)); self.status.setText(text('Preset deleted.'))
 
     def band_selector(self,layer):
-        band=spin(1,1,1); band.setToolTip('Banda numérica do raster')
+        band=spin(1,1,1); band.setToolTip(text('Raster band number'))
         def update(*args):
             l=layer.currentLayer(); band.setMaximum(max(1,l.bandCount()) if l else 1)
         layer.layerChanged.connect(update); update(); band.valueChanged.connect(self.invalidate)
@@ -475,7 +485,7 @@ class GeoMagicWand:
     def add_raster(self):
         holder=QWidget(); row=QHBoxLayout(holder); row.setContentsMargins(0,0,0,0)
         layer=selector(LAYER_FILTER.RasterLayer,True); weight=spin(0,100,100); remove=QPushButton('×')
-        enabled=QCheckBox(); enabled.setToolTip('Ativar raster'); enabled.setChecked(True)
+        enabled=QCheckBox(); enabled.setToolTip(text('Enable raster')); enabled.setChecked(True)
         previous=[weight.value()]
         def weight_changed(value):
             if value:
@@ -484,10 +494,10 @@ class GeoMagicWand:
         enabled.toggled.connect(lambda active: weight.setValue(previous[0] if active else 0))
         weight.valueChanged.connect(weight_changed)
         compact_combo(layer)
-        remove.setFixedWidth(24); remove.setToolTip('Remover raster')
+        remove.setFixedWidth(24); remove.setToolTip(text('Remove raster'))
         band=self.band_selector(layer); row.addWidget(enabled); row.addWidget(layer,1); row.addWidget(band); row.addWidget(weight); row.addWidget(remove)
         item=(layer,weight,band,holder); self.extra.append(item)
-        self.raster_form.addRow(holder); weight.setToolTip('Peso relativo do canal; 0 desativa.')
+        self.raster_form.addRow(holder); weight.setToolTip(text('Relative channel weight. Set to 0 to disable.'))
         def delete():
             self.extra.remove(item); self.raster_form.removeRow(holder); self.invalidate()
             if not self.extra: self.add_raster()
@@ -495,7 +505,7 @@ class GeoMagicWand:
 
     def run_auto(self):
         if self.aoi is None and not self.area.currentLayer():
-            self.status.setText('Desenhe ou selecione um polígono de interesse antes do AutoMap.'); return
+            self.status.setText(text('Draw or select a polygon of interest before running AutoMap.')); return
         self.clear(); self.auto_mode=True; self.stop_tool(); self.calculate()
 
     def remember_tolerance(self,value):
@@ -511,11 +521,11 @@ class GeoMagicWand:
         self.applying_settings=True
         try: self.tol.setValue(self.mode_tolerances[index])
         finally: self.applying_settings=False
-        self.status.setText('Método alterado. Tolerância própria restaurada; próximo clique usa o novo método. Prévia preservada.')
+        self.status.setText(text('Method changed. Its saved tolerance applies to the next click. Current preview retained.'))
 
     def apply_profile(self,name):
-        self.grow_mode.setCurrentIndex(PROFILES[name]['grow_mode'])
-        self.status.setText('Perfil '+name+' aplicado. Apenas método e tolerância; demais parâmetros e prévia preservados.')
+        self.grow_mode.setCurrentIndex(profile_options()[name][1])
+        self.status.setText(text('Profile ')+self.profile.currentText()+text(' applied. Only method and tolerance changed. Other settings and the preview were retained.'))
 
     def apply_settings(self,name,custom=None,reset=False):
         if not reset and custom is None:
@@ -523,7 +533,7 @@ class GeoMagicWand:
         # Keep layer/band choices, active/disabled channels, AOI and manual barriers.
         self.live_timer.stop(); self.applying_settings=True
         try:
-            values=dict(DEFAULTS); values.update({k:v for k,v in custom.items() if k in DEFAULTS} if custom is not None else {}); self.scale.setCurrentText('Personalizado')
+            values=dict(DEFAULTS); values.update({k:v for k,v in custom.items() if k in DEFAULTS} if custom is not None else {}); self.scale.setCurrentIndex(0)
             if reset: self.mode_tolerances=dict(MODE_TOLERANCES)
             # Migrate old presets: indices 1 and 2 were retired snap modes.
             values['mode']=0 if values.get('mode')==0 else 3
@@ -536,13 +546,13 @@ class GeoMagicWand:
                 if reset and weight.value()>0: weight.setValue(100)
             self.active_grow_mode=self.grow_mode.currentIndex()
             self.mode_tolerances[self.active_grow_mode]=self.tol.value()
-            if reset: self.profile.setCurrentText('Padrão')
+            if reset: self.profile.setCurrentIndex(0)
             self.append_seed=False
         finally:
             self.applying_settings=False
         self.last_op=None  # do not silently recalculate any previous click
         if self.edit_ref is not None:
-            self.context_dirty=True; self.status.setText("Preset aplicado. A edição existente conserva a grade atual; finalize ou cancele antes de mudar entradas."); return
+            self.context_dirty=True; self.status.setText(text('Preset applied. Feature editing retains the current grid. Finish or cancel before changing inputs.')); return
         if self.context is not None and self.history is not None:
             # Refresh inputs at the existing resolution, only if the entire history fits.
             # A different requested cell size takes effect on the next new selection.
@@ -552,33 +562,33 @@ class GeoMagicWand:
                 fresh=self.prepare(QgsRectangle(*grid[:4]),grid)
                 newgrid=fresh['grid']
                 if newgrid[4:6]!=grid[4:6] or any(abs(a-b)>old['res']*1e-6 for a,b in zip(newgrid[:4],grid[:4])):
-                    raise ValueError('a área de trabalho agora tem outra extensão')
+                    raise ValueError(text('the work area extent changed'))
                 used=np.bitwise_or.reduce(self.history.states,axis=0)
                 allowed=fresh['base_valid'] & ~fresh['manual_block']
                 # Historical clicks can legitimately precede temporary barriers.
                 allowed |= fresh['base_valid'] & old['manual_block']
                 if np.any(used & ~np.packbits(allowed.ravel())):
-                    raise ValueError('algumas seleções anteriores ficam fora da nova máscara válida')
+                    raise ValueError(text('some previous selections fall outside the new valid mask'))
                 if fresh['target']!=old['target']:
-                    raise ValueError('a camada de destino foi alterada')
+                    raise ValueError(text('the target layer changed'))
                 self.context=fresh; self.context_dirty=False
-                self.status.setText('Perfil '+name+' aplicado. Histórico e prévia preservados. Próximos cliques usam os novos parâmetros; célula atual mantida até nova seleção. Para atualizar o acabamento, use o botão da prévia.')
+                self.status.setText(text('Profile ')+name+text(' applied. History and preview retained. New clicks use the new parameters. The current cell size applies until a new selection starts. Use the preview button to update finishing.'))
             except Exception as e:
                 self.context=old; self.context_dirty=True
-                self.status.setText('Perfil '+name+' aplicado; prévia e histórico preservados, mas a janela antiga não pôde ser atualizada ('+str(e)+'). Confirme a prévia ou inicie nova seleção para aplicar todos os parâmetros.')
+                self.status.setText(text('Profile ')+name+text(' applied. Preview and history retained, but the previous window could not be updated (')+str(e)+text('). Confirm the preview or start a new selection to apply all parameters.'))
             finally: QApplication.restoreOverrideCursor()
         elif self.auto_result is not None:
             self.context_dirty=True
-            self.status.setText('Perfil '+name+' aplicado. Resultado AutoMap preservado; gere novamente para usar os novos parâmetros.')
+            self.status.setText(text('Profile ')+name+text(' applied. AutoMap result retained. Run again to apply the new parameters.'))
         else:
-            self.status.setText('Perfil '+name+' aplicado. Camadas, área e barreiras preservadas. Ative a varinha e clique no mapa.')
+            self.status.setText(text('Profile ')+name+text(' applied. Layers, work area and barriers retained. Activate the wand and click the map.'))
 
     def invalidate(self,*args):
         self.cancel_raster_task()
         if self.applying_settings: return
         if self.context is not None or self.auto_result is not None:
             self.context_dirty=True
-            self.status.setText('Configuração alterada. Clique normal inicia nova seleção; Shift/Ctrl usam os rasters anteriores e não expandem a janela até restaurar a configuração.')
+            self.status.setText(text('Configuration changed. A plain click starts a new selection. Shift/Ctrl use the previous rasters and keep the window fixed until the configuration is restored.'))
 
     def visibility(self,visible):
         if not visible: self.stop_tool()
@@ -588,24 +598,24 @@ class GeoMagicWand:
         if hasattr(self,'live_timer'): self.live_timer.stop()
         self.result=None; self.result_parts=None; self.auto_result=None; self.context=None; self.history=None; self.context_dirty=False; self.last_op=None; self.edit_ref=None; self.cut_geom=None; self.draw_mode=False; self.vector_undo=None; self.seed_log=[]
         if self.seed_band is not None: self.seed_band.reset(GEOMETRY.PointGeometry)
-        if hasattr(self,'area_live'): self.area_live.setText('Área da prévia: —')
+        if hasattr(self,'area_live'): self.area_live.setText(text('Preview area: —'))
         if self.draw_band is not None: self.draw_band.reset(GEOMETRY.PolygonGeometry)
         if self.preview is not None: self.preview.reset(GEOMETRY.PolygonGeometry)
         if self.dock is not None: self.save.setEnabled(False); self.update_history_buttons()
 
     def cancel_preview(self):
-        self.stop_tool(); self.clear(); self.auto_mode=False; self.status.setText('Prévia cancelada. Nenhuma edição foi salva.')
+        self.stop_tool(); self.clear(); self.auto_mode=False; self.status.setText(text('Preview cancelled. No edits were saved.'))
 
     def reset_work_window(self):
         self.clear(); self.auto_mode=False; self.start_tool(False)
-        self.status.setText('Janela reiniciada. O próximo clique usa a extensão atual ou a área de trabalho definida.')
+        self.status.setText(text('Window reset. The next click uses the current extent or the specified work area.'))
 
     def start_tool(self,append=False):
         self.draw_mode=False; self.append_seed=append
         if self.draw_band is not None: self.draw_band.reset(GEOMETRY.PolygonGeometry)
         if self.tool is None: self.tool=WandTool(self)
         if self.canvas.mapTool()!=self.tool: self.previous_tool=self.canvas.mapTool(); self.canvas.setMapTool(self.tool)
-        self.canvas.setFocus(); self.status.setText('Clique: nova | Shift: adicionar | Ctrl: retirar | Ctrl+Z/Y: histórico | Enter: inserir.')
+        self.canvas.setFocus(); self.status.setText(text('Click: new | Shift: add | Ctrl: subtract | Ctrl+Z/Y: history | Enter: insert.'))
 
     def stop_tool(self):
         if self.tool is not None and self.canvas.mapTool()==self.tool:
@@ -613,7 +623,7 @@ class GeoMagicWand:
             else: self.canvas.unsetMapTool(self.tool)
 
     def start_aoi(self):
-        self.start_tool(False); self.draw_mode="area"; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs(); self.render_aoi(); self.status.setText('Desenhe a área: clique nos vértices, botão direito/Enter conclui; Esc cancela.')
+        self.start_tool(False); self.draw_mode="area"; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs(); self.render_aoi(); self.status.setText(text('Draw the work area. Click vertices, right-click or press Enter to finish, or press Esc to cancel.'))
 
     def render_aoi(self,hover=None):
         band=self.manual_band if self.draw_mode=="barrier" else self.aoi_band if self.draw_mode=="area" else self.draw_band
@@ -632,37 +642,37 @@ class GeoMagicWand:
             if self.draw_mode in ('lasso_add','lasso_subtract','cut'):
                 self.finish_edit_draw(); return
             if self.draw_mode=='barrier':
-                if len(self.aoi_points)<2: raise ValueError('Desenhe pelo menos dois vértices.')
-                if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError('CRS do mapa mudou; redesenhe a barreira.')
+                if len(self.aoi_points)<2: raise ValueError(text('Draw at least two vertices.'))
+                if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError(text('The map CRS changed. Redraw the barrier.'))
                 g=QgsGeometry.fromPolylineXY(self.aoi_points)
-                self.manual_lines.append((g,self.aoi_crs)); self.draw_mode=False; self.restore_barriers(); self.refresh_barriers(); self.status.setText('Barreira temporária criada. Prévia atualizada; histórico preservado. Novos cliques respeitam a linha.'); return
-            if len(self.aoi_points)<3: raise ValueError('Desenhe pelo menos três vértices.')
+                self.manual_lines.append((g,self.aoi_crs)); self.draw_mode=False; self.restore_barriers(); self.refresh_barriers(); self.status.setText(text('Temporary barrier created. Preview updated and history retained. New clicks respect the barrier.')); return
+            if len(self.aoi_points)<3: raise ValueError(text('Draw at least three vertices.'))
             pts=self.aoi_points+[self.aoi_points[0]]; g=QgsGeometry.fromPolygonXY([pts])
-            if not g.isGeosValid() or g.area()<=0: raise ValueError('Polígono inválido; redesenhe sem cruzar os segmentos.')
-            self.clear(); self.aoi=(g,self.aoi_crs); self.draw_mode=False; self.restore_aoi(); self.status.setText('Área definida. Desenho tem prioridade sobre a camada de área. Ative a varinha.')
+            if not g.isGeosValid() or g.area()<=0: raise ValueError(text('Invalid polygon. Redraw without crossing edges.'))
+            self.clear(); self.aoi=(g,self.aoi_crs); self.draw_mode=False; self.restore_aoi(); self.status.setText(text('Work area set. The drawn area takes precedence over the area layer. Activate the wand.'))
         except Exception as e: self.fail(e)
 
     def abort_aoi(self):
         self.draw_mode=False; self.aoi_points=[]; self.cut_geom=None; self.draw_band.reset(GEOMETRY.PolygonGeometry); self.restore_aoi(); self.restore_barriers(); self.stop_tool()
 
     def start_edit_draw(self,mode):
-        if self.auto_result is not None: self.status.setText('Cancele o AutoMap antes de editar.'); return
+        if self.auto_result is not None: self.status.setText(text('Cancel AutoMap before editing.')); return
         if mode!='lasso_add' and (self.history is None or not self.history.current.any()):
-            self.status.setText('Crie uma seleção antes de cortar ou retirar.'); return
+            self.status.setText(text('Create a selection before cutting or subtracting.')); return
         self.start_tool(True); self.draw_mode=mode; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs()
-        self.status.setText('Desenhe '+('a linha de corte' if mode=='cut' else 'o polígono do laço')+'; botão direito/Enter conclui, Esc cancela.')
+        self.status.setText(text('Draw ')+(text('the cut line') if mode=='cut' else text('the lasso polygon'))+text('; right-click or press Enter to finish, or press Esc to cancel.'))
 
     def finish_edit_draw(self):
         mode=self.draw_mode; points=list(self.aoi_points)
-        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError('CRS do mapa mudou; redesenhe.')
+        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError(text('The map CRS changed. Redraw the geometry.'))
         if mode=='cut':
-            if len(points)<2: raise ValueError('Desenhe pelo menos dois vértices.')
-            self.cut_geom=(QgsGeometry.fromPolylineXY(points),self.aoi_crs); self.draw_mode='cut_pick'; self.render_cut(); self.status.setText('Clique no lado do corpo que deseja manter. Esc cancela.'); return
-        if len(points)<3: raise ValueError('Desenhe pelo menos três vértices.')
+            if len(points)<2: raise ValueError(text('Draw at least two vertices.'))
+            self.cut_geom=(QgsGeometry.fromPolylineXY(points),self.aoi_crs); self.draw_mode='cut_pick'; self.render_cut(); self.status.setText(text('Click the side of the body to keep. Esc cancels.')); return
+        if len(points)<3: raise ValueError(text('Draw at least three vertices.'))
         g=QgsGeometry.fromPolygonXY([points+[points[0]]])
-        if not g.isGeosValid() or g.area()<=0: raise ValueError('Laço inválido. Redesenhe sem cruzamentos.')
+        if not g.isGeosValid() or g.area()<=0: raise ValueError(text('Invalid lasso. Redraw without crossing edges.'))
         self.live_timer.stop(); fresh=self.context is None
-        if self.edit_ref is not None and self.context_dirty: raise ValueError('Entradas alteradas durante edição. Confirme ou cancele antes de mudar a grade.')
+        if self.edit_ref is not None and self.context_dirty: raise ValueError(text('Inputs changed during editing. Confirm or cancel before changing the grid.'))
         if fresh: c=self.prepare(); h=MaskHistory(c['valid'].shape)
         elif self.context['area'] is not None: c,h=self.context,self.history
         else: c,h=self.expand_context(self.context,points)
@@ -670,7 +680,7 @@ class GeoMagicWand:
         if self.aoi_crs!=crs: g.transform(transform(self.aoi_crs,crs))
         region=rasterize([g],c['grid'],False)
         if mode=='lasso_add': region &= c['valid']
-        if not region.any(): raise ValueError('Laço sem células elegíveis na área de trabalho.')
+        if not region.any(): raise ValueError(text('The lasso contains no eligible cells within the work area.'))
         if fresh: self.clear(); self.auto_mode=False
         self.context=c; self.history=h; h.apply(region,'add' if mode=='lasso_add' else 'subtract'); self.last_op=None
         self.draw_mode=False; self.draw_band.reset(GEOMETRY.PolygonGeometry); self.update_history_buttons(); self.render_selection()
@@ -681,7 +691,7 @@ class GeoMagicWand:
     def finish_cut(self,point):
         try:
             self.live_timer.stop(); c=self.context
-            if self.canvas.mapSettings().destinationCrs()!=self.cut_geom[1]: raise ValueError('CRS do mapa mudou; cancele e redesenhe.')
+            if self.canvas.mapSettings().destinationCrs()!=self.cut_geom[1]: raise ValueError(text('The map CRS changed. Cancel and redraw.'))
             g,src=self.cut_geom; g=QgsGeometry(g); crs=c['grid'][-1]
             if src!=crs: g.transform(transform(src,crs))
             line=rasterize([g],c['grid'],True); rc=self.point_cells([point],c)[0]; seed=tuple(int(math.floor(v)) for v in rc)
@@ -691,15 +701,15 @@ class GeoMagicWand:
     def load_existing(self):
         try:
             target=self.dest.currentLayer()
-            if target is None or target.selectedFeatureCount()!=1: raise ValueError('Selecione exatamente uma feição na camada de destino.')
-            if self.history is not None or self.auto_result is not None: raise ValueError('Confirme ou cancele a prévia atual antes de carregar uma feição.')
+            if target is None or target.selectedFeatureCount()!=1: raise ValueError(text('Select exactly one feature in the target layer.'))
+            if self.history is not None or self.auto_result is not None: raise ValueError(text('Confirm or cancel the current preview before loading a feature.'))
             f=next(target.getSelectedFeatures()); g=QgsGeometry(f.geometry())
-            if g.isEmpty() or not g.isGeosValid() or QgsWkbTypes.hasZ(target.wkbType()) or QgsWkbTypes.hasM(target.wkbType()): raise ValueError('Feição inválida, vazia ou com Z/M.')
+            if g.isEmpty() or not g.isGeosValid() or QgsWkbTypes.hasZ(target.wkbType()) or QgsWkbTypes.hasM(target.wkbType()): raise ValueError(text('Invalid or empty feature, or geometry with Z/M coordinates.'))
             self.clear(); self.auto_mode=False; self.edit_ref=(target.id(),f.id(),QgsGeometry(g),target.crs())
             try:
                 inputs=self.base_inputs+[(l,w,b) for l,w,b,h in self.extra]
                 active=[l.currentLayer() for l,w,b in inputs if l.currentLayer() is not None and w.value()>0]
-                if not active: raise ValueError('Selecione ao menos um raster.')
+                if not active: raise ValueError(text('Select at least one raster.'))
                 crs=work_crs(self.canvas,active[0]); extent=to_extent(self.canvas.extent(),self.canvas.mapSettings().destinationCrs(),crs)
                 extent.combineExtentWith(to_extent(g.boundingBox(),target.crs(),crs)); c=self.prepare(extent)
                 base=self.edit_base(c); h=MaskHistory(c['valid'].shape); h.states=[np.packbits(base.ravel())]
@@ -718,19 +728,19 @@ class GeoMagicWand:
     def show_stats(self):
         try:
             if self.live_timer.isActive(): self.live_timer.stop(); self.recalculate_last()
-            if self.result is None or self.context is None: raise ValueError('Gere uma prévia de seleção antes de calcular estatísticas.')
+            if self.result is None or self.context is None: raise ValueError(text('Create a selection preview before calculating statistics.'))
             g,crs=self.result; c=self.context; mask=rasterize([g],c['grid'],False)
             rows=stats_rows(c['arrays'],c['input_names'],mask)
             def fmt(x): return '—' if x is None else f'{x:.7g}'
-            lines=[f'Área planar: {g.area()/1e6:.6f} km²',f'Perímetro planar: {g.length()/1000:.6f} km',f'Célula: {c["res"]:.3f} m; CRS: {crs.authid()}', 'Valores brutos alinhados à grade; não normalizados. Apenas a janela atual.', '', 'Raster\tN válido\tMín\tP10\tMediana\tMédia\tP90\tMáx']
+            lines=[text('Planar area: {0:.6f} km²').format(g.area()/1e6),text('Planar perimeter: {0:.6f} km').format(g.length()/1000),text('Cell size: {0:.3f} m · CRS: {1}').format(c["res"], crs.authid()), text('Raw values resampled to the grid, before normalization. Current window only.'), '', text('Raster\tValid N\tMin\tP10\tMedian\tMean\tP90\tMax')]
             lines.extend('\t'.join([r[0],str(r[1])]+[fmt(x) for x in r[2:]]) for r in rows)
-            content='\n'.join(lines); dlg=QDialog(self.dock); dlg.setWindowTitle('Estatísticas da seleção'); dlg.resize(760,380); lay=QVBoxLayout(dlg)
+            content='\n'.join(lines); dlg=QDialog(self.dock); dlg.setWindowTitle(text('Selection statistics')); dlg.resize(760,380); lay=QVBoxLayout(dlg)
             box=QPlainTextEdit(content); box.setReadOnly(True); lay.addWidget(box)
-            copy=QPushButton('Copiar estatísticas'); copy.clicked.connect(lambda: QApplication.clipboard().setText(content)); lay.addWidget(copy); close=QPushButton('Fechar'); close.clicked.connect(dlg.accept); lay.addWidget(close); dlg.exec()
+            copy=QPushButton(text('Copy statistics')); copy.clicked.connect(lambda: QApplication.clipboard().setText(content)); lay.addWidget(copy); close=QPushButton(text('Close')); close.clicked.connect(dlg.accept); lay.addWidget(close); dlg.exec()
         except Exception as e: self.fail(e)
 
     def erase_aoi(self):
-        self.abort_aoi(); self.clear(); self.aoi=None; self.restore_aoi(); self.status.setText('Área desenhada removida.')
+        self.abort_aoi(); self.clear(); self.aoi=None; self.restore_aoi(); self.status.setText(text('Drawn work area removed.'))
 
     def update_history_buttons(self):
         if hasattr(self,'undo'):
@@ -748,7 +758,7 @@ class GeoMagicWand:
         return [((grid[3]-p.y())/res,(p.x()-grid[0])/res) for p in pts]
 
     def start_barrier(self):
-        self.start_tool(False); self.draw_mode='barrier'; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs(); self.status.setText('Barreira: clique nos vértices; botão direito/Enter conclui.')
+        self.start_tool(False); self.draw_mode='barrier'; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs(); self.status.setText(text('Click barrier vertices. Right-click or press Enter to finish.'))
 
     def restore_barriers(self):
         if self.manual_band is None: return
@@ -772,7 +782,7 @@ class GeoMagicWand:
         old_manual=rasterize(manual,grid) if legacy and manual else empty.copy()
         occupied=polygon_only(QgsGeometry.unaryUnion(existing)) if existing else None
         if existing and (occupied.isEmpty() or not occupied.isGeosValid()):
-            raise ValueError('Polígonos vizinhos inválidos; verifique a camada de destino.')
+            raise ValueError(text('Invalid neighbouring polygons. Check the target layer.'))
         neighbor_lines=[]
         if occupied is not None and not legacy:
             for poly in (occupied.asMultiPolygon() if occupied.isMultipart() else [occupied.asPolygon()]):
@@ -805,14 +815,14 @@ class GeoMagicWand:
 
     def erase_barriers(self):
         self.manual_lines=[]; self.restore_barriers()
-        try: self.refresh_barriers(); self.status.setText('Barreiras temporárias removidas. Histórico preservado; prévia recalculada.')
+        try: self.refresh_barriers(); self.status.setText(text('Temporary barriers removed. History retained and preview recalculated.'))
         except Exception as e: self.fail(e)
 
     def expand_context(self,c,points,ready=None):
         rc=self.point_cells(points,c)
         if all(cell_inside(c['valid'].shape,tuple(int(math.floor(v)) for v in p)) for p in rc): return c,self.history
-        if c['area'] is not None: raise ValueError('Clique fora da extensão da área de trabalho.')
-        if self.context_dirty: raise ValueError('Entradas alteradas; restaure a configuração anterior ou inicie nova seleção antes de expandir.')
+        if c['area'] is not None: raise ValueError(text('Click outside the work area extent.'))
+        if self.context_dirty: raise ValueError(text('Inputs changed. Restore the previous configuration or start a new selection before expanding.'))
         old=c['grid']; res=c['res']; extent=QgsRectangle(*old[:4]); crs=old[-1]; cc=self.canvas.mapSettings().destinationCrs()
         tr=transform(cc,crs) if cc!=crs else None
         for p in points:
@@ -835,19 +845,19 @@ class GeoMagicWand:
             packed=np.packbits(baseline.ravel()); h.states=[state|packed for state in h.states]
         return new,h
 
-    @timed('Crescimento e restrições da seleção')
+    @timed('Region growing and selection constraints')
     def region_for(self,c,rc,brush):
         res=c['res']; self._region_seed=None; self._region_diagnostics={}
         if brush:
             region=brush_mask(c['valid'].shape,rc,self.brush_radius.value()/res)&c['valid']
-            if not region.any(): raise ValueError('Pincel sem células válidas no raio escolhido.')
+            if not region.any(): raise ValueError(text('No valid cells within the brush radius.'))
             return region
         seed=tuple(int(math.floor(v)) for v in rc[0]); why=click_problem(c,seed)
         if why and c['mode']==3 and cell_inside(c['valid'].shape,seed) and c['layer_block'][seed] and not c['manual_block'][seed] and not c['existing_block'][seed] and not c['area_block'][seed] and all(np.isfinite(a[seed]) for a in c['arrays']):
             row,col=rc[0]; grid=c['grid']; p=QgsPointXY(grid[0]+col*res,grid[3]-row*res); pg=QgsGeometry.fromPointXY(p)
             refs=[l for l in c['lines'] if l.distance(pg)<=3*res]
             if any(l.distance(pg)<=max(.001,res*1e-6) for l in refs):
-                raise ValueError('Clique ligeiramente do lado desejado da estrutura (não exatamente sobre a linha).')
+                raise ValueError(text('Click slightly to the desired side of the structure, away from the line itself.'))
             candidates=[]
             for r in range(max(0,seed[0]-2),min(c['valid'].shape[0],seed[0]+3)):
                 for k in range(max(0,seed[1]-2),min(c['valid'].shape[1],seed[1]+3)):
@@ -871,9 +881,9 @@ class GeoMagicWand:
             refs=[l for l in c['cut_lines'] if l.distance(pg)<=3*res]
             occupied=c.get('occupied')
             if occupied is not None and occupied.intersects(pg):
-                raise ValueError('Clique fora do polígono já mapeado, no lado que deseja acrescentar.')
+                raise ValueError(text('Click outside the mapped polygon on the side to add.'))
             if any(l.distance(pg)<=max(.001,res*1e-6) for l in refs):
-                raise ValueError('Clique ligeiramente do lado desejado da barreira.')
+                raise ValueError(text('Click slightly to the desired side of the barrier.'))
             candidates=[]
             for r in range(max(0,seed[0]-2),min(c['valid'].shape[0],seed[0]+3)):
                 for k in range(max(0,seed[1]-2),min(c['valid'].shape[1],seed[1]+3)):
@@ -884,7 +894,7 @@ class GeoMagicWand:
                     seg=QgsGeometry.fromPolylineXY([p,q])
                     if any(l.intersects(seg) for l in refs): continue
                     candidates.append((d,r,k))
-            if not candidates: raise ValueError('Sem centro de célula válido no lado clicado. Reduza a célula de trabalho.')
+            if not candidates: raise ValueError(text('No valid cell centre on the clicked side. Reduce the working cell size.'))
             _,r,k=min(candidates); seed=(r,k)
         mode=['absolute','relative','composition','high','low'][self.grow_mode.currentIndex()]
         valid=c['valid'] if links is None else c['valid'] & ~links[2]
@@ -902,7 +912,7 @@ class GeoMagicWand:
             point=QgsGeometry.fromPointXY(QgsPointXY(grid[0]+(col+.5)*res,grid[3]-(row+.5)*res))
             face=clicked_faces(body,c['cut_lines'],point,res)
             restricted=region & rasterize([face],grid,False)
-            if not restricted[seed]: raise ValueError('A face estrutural não contém a célula clicada.')
+            if not restricted[seed]: raise ValueError(text('The structural face does not contain the clicked cell.'))
             region=reachable(restricted,seed,links)
         self._region_seed=seed
         return region
@@ -913,7 +923,7 @@ class GeoMagicWand:
         try:
             self.live_timer.stop(); c=self.context if not self.auto_mode else None; fresh=c is None
             if self.edit_ref is not None and op=='replace': op='add'
-            if self.edit_ref is not None and self.context_dirty: raise ValueError('Entradas alteradas durante edição de feição. Confirme ou cancele antes de mudar a grade.')
+            if self.edit_ref is not None and self.context_dirty: raise ValueError(text('Inputs changed during feature editing. Confirm or cancel before changing the grid.'))
             planned=None
             if c is not None and op=='replace':
                 # A normal click starts a selection in the current viewport/AOI.
@@ -929,7 +939,7 @@ class GeoMagicWand:
             else:
                 state = self.expand_context(c, points, ready)
                 if state is not None:
-                    performance('Clique na grade existente: rasters reutilizados')
+                    performance(text('Click on existing grid: raster data reused'))
                     ready(*state)
         except Exception as e: self.fail(e)
         finally: QApplication.restoreOverrideCursor()
@@ -938,7 +948,7 @@ class GeoMagicWand:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             rc=self.point_cells(points,c); region=self.region_for(c,rc,brush)
-            performance(f"Região do clique: {np.count_nonzero(region):,} de {region.size:,} células")
+            performance(text('Clicked region: {0:,} of {1:,} cells').format(np.count_nonzero(region), region.size))
             changed_window=fresh and self.history is not None and not self.context_dirty
             if fresh: self.clear(); self.auto_mode=False
             self.context=c; self.history=h
@@ -950,9 +960,9 @@ class GeoMagicWand:
                 self.seed_log.append((QgsPointXY(points[0]),self.canvas.mapSettings().destinationCrs())); self.render_seeds()
                 self.last_op=(h.index,rc,op,np.packbits(before.ravel()),before_anchors)
             self.update_history_buttons(); self.render_selection()
-            if changed_window: self.status.setText(self.status.text()+' | Nova grade: histórico anterior reiniciado.')
+            if changed_window: self.status.setText(self.status.text()+text(' | New grid: previous history reset.'))
             if 'fallback_tolerance' in self._region_diagnostics:
-                self.status.setText(self.status.text()+f" | Sem contraste direcional: similaridade ({self._region_diagnostics['fallback_tolerance']*100:g}%).")
+                self.status.setText(self.status.text()+text(' | No directional contrast: similarity ({0:g}%).').format(self._region_diagnostics['fallback_tolerance']*100))
         except Exception as e: self.fail(e)
         finally: QApplication.restoreOverrideCursor()
 
@@ -972,12 +982,12 @@ class GeoMagicWand:
             h.anchor_states[idx]=h.next_anchors(before_anchors,new,op,self._region_seed); h.anchor_states=h.anchor_states[:idx+1]
             self.update_history_buttons(); self.render_selection()
             if 'fallback_tolerance' in self._region_diagnostics:
-                self.status.setText(self.status.text()+f" | Sem contraste direcional: similaridade ({self._region_diagnostics['fallback_tolerance']*100:g}%).")
+                self.status.setText(self.status.text()+text(' | No directional contrast: similarity ({0:g}%).').format(self._region_diagnostics['fallback_tolerance']*100))
         except Exception as e: self.fail(e)
         finally: QApplication.restoreOverrideCursor()
 
     def fail(self,e):
-        self.status.setText('Erro: '+str(e)); self.iface.messageBar().pushMessage('Geo Magic Wand',str(e),level=Qgis.MessageLevel.Warning,duration=8)
+        self.status.setText(text('Error: ')+str(e)); self.iface.messageBar().pushMessage('Geo Magic Wand',str(e),level=Qgis.MessageLevel.Warning,duration=8)
         QgsMessageLog.logMessage(traceback.format_exc(),'Geo Magic Wand',Qgis.MessageLevel.Warning)
 
     def calculate(self):
@@ -992,13 +1002,13 @@ class GeoMagicWand:
         except Exception as e: self.fail(e)
         finally: QApplication.restoreOverrideCursor()
 
-    @timed('Planejamento da grade')
+    @timed('Grid planning')
     def plan_work_window(self,requested_extent=None,old_grid=None):
         inputs=self.base_inputs+[(l,w,b) for l,w,b,h in self.extra]
         active=[(l.currentLayer(),w.value(),b.value()) for l,w,b in inputs if l.currentLayer() is not None and w.value()>0]
-        if not active: raise ValueError('Selecione ao menos um raster ativo.')
-        if len(active)>20: raise ValueError('Limite de segurança: 20 rasters ativos.')
-        if len({(l.id(),b) for l,w,b in active})!=len(active): raise ValueError('Selecione combinações de raster e banda distintas.')
+        if not active: raise ValueError(text('Select at least one active raster.'))
+        if len(active)>20: raise ValueError(text('Up to 20 active rasters are supported.'))
+        if len({(l.id(),b) for l,w,b in active})!=len(active): raise ValueError(text('Choose distinct raster and band combinations.'))
         ref=active[0][0]; crs=old_grid[-1] if old_grid is not None else work_crs(self.canvas,ref); cc=self.canvas.mapSettings().destinationCrs()
         area=self.area.currentLayer(); area_geoms=[]; area_union=None
         if self.aoi is not None:
@@ -1006,8 +1016,8 @@ class GeoMagicWand:
             if ac!=crs: area_union.transform(transform(ac,crs))
             extent=area_union.boundingBox()
         elif area:
-            if not area.crs().isValid(): raise ValueError('Área sem CRS válido.')
-            if self.area_selected.isChecked() and not area.selectedFeatureCount(): raise ValueError('Selecione polígonos da área de trabalho.')
+            if not area.crs().isValid(): raise ValueError(text('Work area has no valid CRS.'))
+            if self.area_selected.isChecked() and not area.selectedFeatureCount(): raise ValueError(text('Select work area polygons.'))
             tr=transform(area.crs(),crs) if area.crs()!=crs else None
             fs=area.getSelectedFeatures() if self.area_selected.isChecked() else area.getFeatures()
             for f in fs:
@@ -1016,12 +1026,12 @@ class GeoMagicWand:
                 if tr: g.transform(tr)
                 if not g.isGeosValid(): g=g.makeValid()
                 area_geoms.append(g)
-            if not area_geoms: raise ValueError('Área sem geometrias.')
+            if not area_geoms: raise ValueError(text('Work area has no geometries.'))
             area_union=polygon_only(QgsGeometry.unaryUnion(area_geoms))
             extent=area_union.boundingBox()
         else: extent=requested_extent if requested_extent is not None else to_extent(self.canvas.extent(),cc,crs)
         if old_grid is None: extent=extent.intersect(to_extent(ref.extent(),ref.crs(),crs))
-        if extent.isEmpty(): raise ValueError('A extensão visível não intercepta o raster de referência.')
+        if extent.isEmpty(): raise ValueError(text('The visible extent does not intersect the reference raster.'))
         if old_grid is not None: res=(old_grid[2]-old_grid[0])/old_grid[4]
         elif self.cell.value(): res=float(self.cell.value())
         else:
@@ -1051,15 +1061,15 @@ class GeoMagicWand:
         manual_block=b['manual_block']
         norm='asinh' if self.norm.currentIndex() else 'linear'
         allowed=~blocked
-        records=[f'Grade {nx} × {ny}, {len(active)} banda(s)',
-                 f'geometrias, barreiras e máscaras = {perf_counter()-mask_start:.3f} s']
+        records=[text('Grid {0} × {1}, {2} band(s)').format(nx, ny, len(active)),
+                 text('geometries, barriers and masks = {0:.3f} s').format(perf_counter()-mask_start)]
         slope=self.sl.currentLayer()
         arguments=([raster_source(l, band) for l,w,band in active],
                    raster_source(slope, 1) if slope and not self.auto_mode else None,
                    (grid[:4], nx, ny, crs.toWkt()), weights, norm, allowed,
                    ['none','median','gaussian'][self.filter.currentIndex()], self.filter_radius.value())
         context=dict(grid=grid,res=res,area=area_union,existing_block=existing_block,
-                     area_block=area_block,input_names=[f'{l.name()} (banda {band})' for l,w,band in active],
+                     area_block=area_block,input_names=[text('{0} (band {1})').format(l.name(), band) for l,w,band in active],
                      lines=lines,existing=existing,target=target.id() if target else None,mode=mode,
                      no_overlap=self.no_overlap.isChecked(),raw_weights=weights,allowed=allowed,norm=norm,**b)
 
@@ -1067,7 +1077,7 @@ class GeoMagicWand:
             context.update(result)
             context['valid']=result['base_valid'] & ~manual_block
             self.report_grid(res, nx, ny, adjusted, requested_res)
-            performance(f'Preparação completa da grade = {perf_counter()-started:.3f} s')
+            performance(text('Total grid preparation = {0:.3f} s').format(perf_counter()-started))
             return context
 
         if ready is None:
@@ -1085,8 +1095,8 @@ class GeoMagicWand:
 
     def start_raster_task(self, arguments, records, ready, layers):
         if self.raster_task is not None:
-            raise ValueError('Aguarde a conclusão ou o cancelamento da preparação atual.')
-        dialog=QProgressDialog('Preparando bandas e grade…','Cancelar',0,100,self.dock)
+            raise ValueError(text('Wait until the current preparation finishes or cancellation completes.'))
+        dialog=QProgressDialog(text('Preparing raster bands and grid…'),text('Cancel'),0,100,self.dock)
         dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         dialog.setAutoClose(False)
         dialog.setAutoReset(False)
@@ -1102,7 +1112,7 @@ class GeoMagicWand:
             dialog.deleteLater()
             try:
                 if task.isCanceled() or isinstance(error, PreparationCanceled):
-                    self.status.setText('Preparação cancelada.')
+                    self.status.setText(text('Preparation cancelled.'))
                 elif error is not None:
                     raise error
                 else:
@@ -1110,7 +1120,7 @@ class GeoMagicWand:
             except Exception as exc:
                 self.fail(exc)
 
-        task=QgsTask.fromFunction('Geo Magic Wand · preparação raster', raster_worker,
+        task=QgsTask.fromFunction(text('Geo Magic Wand · raster preparation'), raster_worker,
                                   on_finished=finished, arguments=arguments, records=records)
         task.setDependentLayers(layers)
         self.canvas.destinationCrsChanged.connect(task.cancel)
@@ -1121,9 +1131,9 @@ class GeoMagicWand:
         QgsApplication.taskManager().addTask(task)
 
     def report_grid(self, res, nx, ny, adjusted, requested_res):
-        self.grid_info.setText(f'Última grade: {res:.2f} m | {nx:,} × {ny:,} células'+(f' | Auto: ajustada de {requested_res:.2f} m para caber no limite.' if adjusted else ''))
+        self.grid_info.setText(text('Last grid: {0:.2f} m | {1:,} × {2:,} cells').format(res, nx, ny)+(text(' | Auto: increased from {0:.2f} m to fit the cell limit.').format(requested_res) if adjusted else ''))
         if adjusted:
-            self.iface.messageBar().pushMessage('Geo Magic Wand',f'Célula automática ajustada de {requested_res:.2f} para {res:.2f} m devido à área. Para maior detalhe, use área menor.',level=Qgis.MessageLevel.Info,duration=8)
+            self.iface.messageBar().pushMessage('Geo Magic Wand',text('Cell size automatically increased from {0:.2f} to {1:.2f} m for this extent. Use a smaller area for more detail.').format(requested_res, res),level=Qgis.MessageLevel.Info,duration=8)
 
 
     def render_structural_blocks(self,c):
@@ -1191,31 +1201,31 @@ class GeoMagicWand:
                     if not p.isEmpty(): new.extend(p.asGeometryCollection() if p.isMultipart() else [p])
                 block=new
             if any(not any(p.intersects(a) for p in block) for a in anchors):
-                raise ValueError('Conflito entre blocos: uma semente ficou fora após impedir sobreposição. Reduza a simplificação ou use célula menor.')
+                raise ValueError(text('Block conflict: overlap prevention excluded a seed. Reduce simplification or use a smaller cell.'))
             parts.extend(block)
         if not parts:
-            self.status.setText('Seleção vazia após limpeza de ilhas. Reduza a área mínima ou acrescente células.'); return
+            self.status.setText(text('Selection empty after removing islands. Reduce the minimum area or add cells.')); return
         g=polygon_only(QgsGeometry.unaryUnion(parts))
-        if g.isEmpty() or not g.isGeosValid(): raise ValueError('Geometria final dos blocos inválida.')
+        if g.isEmpty() or not g.isGeosValid(): raise ValueError(text('Invalid final block geometry.'))
         self.result=(g,crs); self.result_parts=parts; self.target_snapshot=c['target']
-        self.area_live.setText(f'Área da prévia: {g.area()/1e6:.3f} km²')
+        self.area_live.setText(text('Preview area: {0:.3f} km²').format(g.area()/1e6))
         for i,part in enumerate(parts):
             mg=QgsGeometry(part)
             if crs!=cc: mg.transform(transform(crs,cc))
             self.preview.addGeometry(mg,cc,i==len(parts)-1)
         self.preview.show(); self.save.setEnabled(True)
-        self.status.setText(f'Prévia: {g.area()/1e6:.3f} km² | célula {res:.1f} m | {len(parts)} faces independentes | {len(lines)} linhas de limite | {cuts} cortes | {discarded} faces descartadas | {adjusted} blocos com acabamento reduzido | {skipped} sobreposições locais recortadas | {self.history.index} operações.')
+        self.status.setText(text('Preview: {0:.3f} km² | cell {1:.1f} m | {2} independent faces | {3} boundary lines | {4} cuts | {5} discarded faces | {6} blocks with reduced finishing | {7} local overlaps clipped | {8} operations.').format(g.area()/1e6, res, len(parts), len(lines), cuts, discarded, adjusted, skipped, self.history.index))
 
-    @timed('Geometria e desenho da prévia')
+    @timed('Preview geometry and rendering')
     def render_selection(self):
-        self.vector_undo=None; self.area_live.setText('Área da prévia: —')
+        self.vector_undo=None; self.area_live.setText(text('Preview area: —'))
         c=self.context; grid=c['grid']; res=c['res']; crs=grid[-1]; cc=self.canvas.mapSettings().destinationCrs(); nx,ny=grid[4:6]
         lines=c['lines']; mode=c['mode']; area_union=c['area']; existing=c['existing']
         if self.edit_ref is not None: self.render_existing(c); return
         if c.get('vector_cut'): self.render_structural_blocks(c); return
         mask=cleanup_mask(self.history.current,c['base_valid'] & (~c['manual_block'] | self.history.current),math.floor(self.holes.value()*10000/res**2),math.ceil(self.islands.value()*10000/res**2))
         self.result=None; self.result_parts=None; self.preview.reset(GEOMETRY.PolygonGeometry); self.save.setEnabled(False)
-        if not mask.any(): self.status.setText('Seleção vazia. Desfaça ou acrescente regiões.'); return
+        if not mask.any(): self.status.setText(text('Empty selection. Undo or add regions.')); return
         initial=int(mask.sum())
         touches=bool(mask[0,:].any() or mask[-1,:].any() or mask[:,0].any() or mask[:,-1].any())
         g=polygon_only(polygonize(mask,grid)); notes=[]
@@ -1223,11 +1233,11 @@ class GeoMagicWand:
         # Finish components independently: a bad island or one fault must not
         # cancel the cartographic finish of the entire selection.
         g,failed=finish_components(original,self.simpl.value(),self.smooth.value(),polygon_only)
-        if failed: notes.append(f'Acabamento original preservado em {failed} componente(s) inválido(s).')
+        if failed: notes.append(text('Original boundary retained for {0} invalid component(s).').format(failed))
         hard_lines=lines+self.manual_geoms(crs) if mode in (1,3) and not c.get('vector_cut') else self.manual_geoms(crs)
         if hard_lines:
             g,protected=protect_finish(original,g,hard_lines,res,polygon_only)
-            if protected: notes.append(f'Acabamento protegido localmente em {protected} trecho(s) junto às barreiras.')
+            if protected: notes.append(text('Protected the boundary along {0} segment(s) near barriers.').format(protected))
         if mode in (1,2) and lines:
             tol=float(self.st.value())
             if mode==1: tol=min(tol,1.5*res)
@@ -1239,7 +1249,7 @@ class GeoMagicWand:
                     if not inner.isEmpty() and any(line.intersects(inner) and line.intersection(inner).length()>max(0.001,res*1e-5) for line in lines):
                         ok=False
                 if ok: g=out
-                else: notes.append('Snap omitido: geometria inválida ou cruzamento de barreira.')
+                else: notes.append(text('Snap skipped because of invalid geometry or a barrier crossing.'))
         if area_union is not None: g=polygon_only(g.intersection(area_union))
         if existing:
             if self.neighbor.value()>0:
@@ -1255,10 +1265,10 @@ class GeoMagicWand:
                     g=snapped
                 if area_union is not None: g=polygon_only(g.intersection(area_union))
             union=QgsGeometry.unaryUnion(existing)
-            if union.isEmpty(): raise ValueError('Não foi possível unir os polígonos existentes.')
+            if union.isEmpty(): raise ValueError(text('Could not union the existing polygons.'))
             g=polygon_only(g.difference(union))
-        if g.isEmpty() or not g.isGeosValid() or g.area()<=0: raise ValueError('Geometria final vazia ou inválida. Ajuste os parâmetros.')
-        self.result=(g,crs); self.target_snapshot=c['target']; self.area_live.setText(f'Área da prévia: {g.area()/1e6:.3f} km²')
+        if g.isEmpty() or not g.isGeosValid() or g.area()<=0: raise ValueError(text('Final geometry empty or invalid. Adjust the settings.'))
+        self.result=(g,crs); self.target_snapshot=c['target']; self.area_live.setText(text('Preview area: {0:.3f} km²').format(g.area()/1e6))
         mapgeom=QgsGeometry(g)
         if crs!=cc: mapgeom.transform(transform(crs,cc))
         if self.result_parts is not None:
@@ -1268,9 +1278,9 @@ class GeoMagicWand:
                 self.preview.addGeometry(mg,cc,i==len(self.result_parts)-1)
         else: self.preview.setToGeometry(mapgeom,cc)
         self.preview.show(); self.save.setEnabled(True)
-        if touches: notes.append('A região toca a borda da janela: navegue e use Shift + clique além da borda para ampliar, se não houver área fixa.')
-        if initial<=2: notes.append('Região inicial muito pequena; verifique a tolerância.')
-        self.status.setText(f'Prévia: {g.area()/1e6:.3f} km² | célula {res:.1f} m | {nx} × {ny} | {initial} pixels iniciais | {self.history.index} operações no histórico. '+ ' '.join(notes))
+        if touches: notes.append(text('The region touches the window edge. If the area is not fixed, pan and Shift-click beyond the edge to expand.'))
+        if initial<=2: notes.append(text('Very small initial region. Check the tolerance.'))
+        self.status.setText(text('Preview: {0:.3f} km² | cell {1:.1f} m | {2} × {3} | {4} initial pixels | {5} operations in history. ').format(g.area()/1e6, res, nx, ny, initial, self.history.index)+ ' '.join(notes))
 
     def render_existing(self,c):
         grid=c['grid']; crs=grid[-1]; cc=self.canvas.mapSettings().destinationCrs(); base=self.edit_base(c); mask=self.history.current
@@ -1282,11 +1292,11 @@ class GeoMagicWand:
             if c['area'] is not None: a=polygon_only(a.intersection(c['area']))
             if c['existing']: a=polygon_only(a.difference(QgsGeometry.unaryUnion(c['existing'])))
             if not a.isEmpty(): g=polygon_only(g.combine(a))
-        if g.isEmpty() or not g.isGeosValid() or g.area()<=0: raise ValueError('Edição produziria geometria vazia ou inválida; desfaça.')
-        self.result=(g,crs); self.target_snapshot=c['target']; self.area_live.setText(f'Área da prévia: {g.area()/1e6:.3f} km²'); mg=QgsGeometry(g)
+        if g.isEmpty() or not g.isGeosValid() or g.area()<=0: raise ValueError(text('This edit would produce an empty or invalid geometry. Undo the edit.'))
+        self.result=(g,crs); self.target_snapshot=c['target']; self.area_live.setText(text('Preview area: {0:.3f} km²').format(g.area()/1e6)); mg=QgsGeometry(g)
         if crs!=cc: mg.transform(transform(crs,cc))
         self.preview.setToGeometry(mg,cc); self.preview.show(); self.save.setEnabled(True)
-        self.status.setText(f'Edição da feição {self.edit_ref[1]}: {g.area()/1e6:.3f} km². +{int(added.sum())} / −{int(removed.sum())} células. Contorno original preservado fora das alterações; acabamento vetorial desativado neste modo.')
+        self.status.setText(text('Editing feature {0}: {1:.3f} km². +{2} / −{3} cells. Original boundary retained outside edited cells. Vector finishing is disabled in this mode.').format(self.edit_ref[1], g.area()/1e6, int(added.sum()), int(removed.sum())))
 
     def show_auto(self,labels,grid,area_union,cc):
         crs=grid[-1]; gs=polygonize_labels(labels,grid)
@@ -1294,7 +1304,7 @@ class GeoMagicWand:
         for k,g in gs:
             if area_union is not None: g=polygon_only(g.intersection(area_union))
             if not g.isEmpty() and g.area()>0: result.append((k,g))
-        if not result: raise ValueError('AutoMap não gerou domínios.')
+        if not result: raise ValueError(text('AutoMap produced no domains.'))
         self.auto_result=(result,crs)
         # Show internal edges without dissolving them.
         subset=result[:3000]
@@ -1303,7 +1313,7 @@ class GeoMagicWand:
             if crs!=cc: mg.transform(transform(crs,cc))
             self.preview.addGeometry(mg,cc,i==len(subset)-1)
         self.preview.show(); self.save.setEnabled(True)
-        self.status.setText(f'AutoMap: {len(result)} polígonos, {len(set(k for k,g in result))} classes. Exporta para nova camada temporária. Prévia limitada a 3000 objetos. Slope e snap não aplicados neste modo.')
+        self.status.setText(text('AutoMap: {0} polygons, {1} classes. Export to a new temporary layer. The preview shows up to 3,000 features. This mode skips slope adjustment and snapping.').format(len(result), len(set(k for k,g in result))))
 
     def insert_auto(self):
         gs,crs=self.auto_result
@@ -1313,15 +1323,15 @@ class GeoMagicWand:
         for k,g in gs:
             f=QgsFeature(layer.fields()); g=QgsGeometry(g); g.convertToMultiType(); f.setGeometry(g); f.setAttributes([int(k),g.area()]); fs.append(f)
         ok,_=provider.addFeatures(fs)
-        if not ok: raise ValueError('Falha ao criar camada AutoMap.')
+        if not ok: raise ValueError(text('Could not create the AutoMap layer.'))
         categories=[]
         for i,k in enumerate(sorted({k for k,g in gs})):
             color=QColor.fromHsv((i*137)%360,110,225)
             symbol=QgsFillSymbol.createSimple({'color':color.name(),'outline_color':'65,65,65,255','outline_width':'0.15'})
-            categories.append(QgsRendererCategory(int(k),symbol,f'Domínio {k}'))
+            categories.append(QgsRendererCategory(int(k),symbol,text('Domain {0}').format(k)))
         layer.setRenderer(QgsCategorizedSymbolRenderer('class_id',categories))
         layer.updateExtents(); QgsProject.instance().addMapLayer(layer); self.clear(); self.auto_mode=False
-        self.status.setText('AutoMap criado. Simbologia por class_id aplicada. Exporte para GeoPackage. IDs não são unidades geológicas interpretadas.')
+        self.status.setText(text('AutoMap layer created and styled by class_id. Export to GeoPackage. Class IDs require geological interpretation.'))
 
     def insert(self):
         if self.live_timer.isActive():
@@ -1333,12 +1343,12 @@ class GeoMagicWand:
         if self.result is None: return
         try:
             g,crs=self.result; g=QgsGeometry(g); target=self.dest.currentLayer()
-            if (target.id() if target else None)!=self.target_snapshot: raise ValueError('Destino alterado. Recalcule a prévia.')
+            if (target.id() if target else None)!=self.target_snapshot: raise ValueError(text('Target layer changed. Recalculate the preview.'))
             if self.edit_ref is not None:
                 self.update_existing(target,g,crs); return
             if target is None:
-                if self.attr_mode.currentIndex() in (1,2): raise ValueError('Escolha uma camada de destino existente para copiar atributos ou selecione Abrir formulário.')
-                target=QgsVectorLayer('MultiPolygon','Geo Magic Wand — polígonos','memory'); target.setCrs(crs); QgsProject.instance().addMapLayer(target)
+                if self.attr_mode.currentIndex() in (1,2): raise ValueError(text('Choose an existing target layer to copy attributes, or select Open form.'))
+                target=QgsVectorLayer('MultiPolygon',text('Geo Magic Wand — polygons'),'memory'); target.setCrs(crs); QgsProject.instance().addMapLayer(target)
             parts=[QgsGeometry(p) for p in self.result_parts] if self.result_parts is not None else [g]
             tr=transform(crs,target.crs()) if target.crs()!=crs else None
             checked=[]
@@ -1350,26 +1360,26 @@ class GeoMagicWand:
                         x=f.geometry()
                         if not x.isEmpty(): others.append(x if x.isGeosValid() else x.makeValid())
                     if others: part=polygon_only(part.difference(QgsGeometry.unaryUnion(others)))
-                if part.isEmpty() or not part.isGeosValid(): raise ValueError('Geometria vazia ou inválida após verificar sobreposição.')
-                if QgsWkbTypes.hasZ(target.wkbType()) or QgsWkbTypes.hasM(target.wkbType()): raise ValueError('Destino Z/M ainda não suportado.')
+                if part.isEmpty() or not part.isGeosValid(): raise ValueError(text('Empty or invalid geometry after overlap checking.'))
+                if QgsWkbTypes.hasZ(target.wkbType()) or QgsWkbTypes.hasM(target.wkbType()): raise ValueError(text('Target layers with Z/M coordinates are unsupported.'))
                 if QgsWkbTypes.isMultiType(target.wkbType()): part.convertToMultiType(); checked.append(part)
                 else: checked.extend(part.asGeometryCollection() if part.isMultipart() else [part])
             parts=checked
             attr_mode=self.attr_mode.currentIndex()
             attrs=self.previous_attributes(target)
-            if not target.isEditable() and not target.startEditing(): raise ValueError('Não foi possível iniciar edição no destino.')
+            if not target.isEditable() and not target.startEditing(): raise ValueError(text('Could not start editing the target layer.'))
             target.beginEditCommand('Geo Magic Wand')
             inserted=[]
             try:
                 for part in parts:
                     f=QgsVectorLayerUtils.createFeature(target,part,attrs)
-                    if not target.addFeature(f): raise ValueError('O destino recusou a feição.')
+                    if not target.addFeature(f): raise ValueError(text('The target layer rejected the feature.'))
                     inserted.append(f.id())
             except Exception:
                 target.destroyEditCommand(); raise
             target.endEditCommand(); self.last_inserted[target.id()]=inserted[-1]; target.updateExtents(); target.triggerRepaint()
             self.clear(); self.dest.setLayer(target)
-            self.status.setText('Polígono inserido na sessão de edição. Salve as edições no QGIS.')
+            self.status.setText(text('Polygon added to the edit session. Save your edits in QGIS.'))
             # The native form edits a feature already in the edit buffer. Keep its
             # undo command separate from insertion; cancellation never discards geometry.
             if attr_mode!=3 and self.editable_attribute_indices(target,copying=False):
@@ -1377,12 +1387,12 @@ class GeoMagicWand:
                     for fid in inserted:
                         feature=target.getFeature(fid)
                         if feature.isValid() and not self.iface.openFeatureForm(target,feature,False,True):
-                            self.status.setText('Formulário cancelado. Polígonos continuam na edição; use a tabela de atributos ou Desfazer do QGIS.')
+                            self.status.setText(text('Form cancelled. Polygons remain in the edit session. Use the attribute table or QGIS Undo.'))
                             break
                 except Exception as exc:
-                    self.status.setText('Polígonos inseridos, mas não foi possível abrir o formulário: '+str(exc))
+                    self.status.setText(text('Polygons inserted, but the form could not be opened: ')+str(exc))
                     self.iface.messageBar().pushMessage('Geo Magic Wand',self.status.text(),level=Qgis.MessageLevel.Warning,duration=8)
-            self.iface.messageBar().pushMessage('Geo Magic Wand','Polígono inserido. Salve as edições quando desejar.',level=Qgis.MessageLevel.Success,duration=5)
+            self.iface.messageBar().pushMessage('Geo Magic Wand',text('Polygon inserted. Save your edits when ready.'),level=Qgis.MessageLevel.Success,duration=5)
         except Exception as e: self.fail(e)
 
     def editable_attribute_indices(self,target,copying=True):
@@ -1403,46 +1413,46 @@ class GeoMagicWand:
         if mode not in (1,2): return {}
         if mode==1:
             ids=target.selectedFeatureIds()
-            if len(ids)!=1: raise ValueError('Para copiar atributos, selecione exatamente uma feição na camada de destino ou escolha outro modo de atributos.')
+            if len(ids)!=1: raise ValueError(text('To copy attributes, select exactly one feature in the target layer or choose another attribute mode.'))
             fid=next(iter(ids))
         else:
             fid=self.last_inserted.get(target.id())
-            if fid is None: raise ValueError('Nenhuma feição anterior registrada nesta sessão para copiar. Escolha outro modo de atributos.')
+            if fid is None: raise ValueError(text('This session has no previously inserted feature to copy. Choose another attribute mode.'))
         f=target.getFeature(fid)
-        if not f.isValid(): raise ValueError('Feição de referência não está mais disponível. Escolha outra fonte de atributos.')
+        if not f.isValid(): raise ValueError(text('Reference feature no longer available. Choose another attribute source.'))
         return {i:f[i] for i in self.editable_attribute_indices(target)}
 
     def update_existing(self,target,g,crs):
         layer_id,fid,original,src=self.edit_ref
-        if target is None or target.id()!=layer_id: raise ValueError('Destino da edição alterado.')
+        if target is None or target.id()!=layer_id: raise ValueError(text('The target layer changed during editing.'))
         current=target.getFeature(fid)
-        if not current.isValid() or bytes(current.geometry().asWkb())!=bytes(original.asWkb()): raise ValueError('Feição original foi alterada ou removida. Cancele e carregue novamente.')
+        if not current.isValid() or bytes(current.geometry().asWkb())!=bytes(original.asWkb()): raise ValueError(text('The original feature has changed or was removed. Cancel and reload it.'))
         if crs!=src: g.transform(transform(crs,src))
         # Preserve pre-existing overlaps; only prevent newly added overlap.
         if self.no_overlap.isChecked() or self.context['no_overlap']:
             others=[f.geometry() for f in target.getFeatures(QgsFeatureRequest().setFilterRect(g.boundingBox()).setNoAttributes()) if f.id()!=fid and not f.geometry().isEmpty()]
             if others:
                 union=QgsGeometry.unaryUnion([x if x.isGeosValid() else x.makeValid() for x in others])
-                if union.isEmpty(): raise ValueError('Falha ao verificar sobreposição.')
+                if union.isEmpty(): raise ValueError(text('Could not check for overlap.'))
                 kept=polygon_only(g.intersection(original)); added=polygon_only(g.difference(original).difference(union)); g=added if kept.isEmpty() else kept if added.isEmpty() else polygon_only(kept.combine(added))
-        if g.isEmpty() or not g.isGeosValid(): raise ValueError('Geometria editada inválida.')
+        if g.isEmpty() or not g.isGeosValid(): raise ValueError(text('Invalid edited geometry.'))
         if QgsWkbTypes.isMultiType(target.wkbType()): g.convertToMultiType()
         elif g.isMultipart():
-            if len(g.asGeometryCollection())!=1: raise ValueError('Destino de polígono simples não aceita partes desconectadas nesta edição.')
+            if len(g.asGeometryCollection())!=1: raise ValueError(text('The single-polygon target cannot accept disconnected parts in this edit.'))
             g=g.asGeometryCollection()[0]
-        if not target.isEditable() and not target.startEditing(): raise ValueError('Não foi possível iniciar edição.')
-        target.beginEditCommand('Geo Magic Wand — editar feição')
+        if not target.isEditable() and not target.startEditing(): raise ValueError(text('Could not start editing.'))
+        target.beginEditCommand(text('Geo Magic Wand — edit feature'))
         try:
-            if not target.changeGeometry(fid,g): raise ValueError('O destino recusou a geometria.')
+            if not target.changeGeometry(fid,g): raise ValueError(text('The target layer rejected the geometry.'))
         except Exception:
             target.destroyEditCommand(); raise
         target.endEditCommand(); target.updateExtents(); target.triggerRepaint(); self.clear()
-        self.status.setText('Feição atualizada, atributos preservados. Salve as edições manualmente.')
+        self.status.setText(text('Feature updated with original attributes. Save your edits manually.'))
 
     def require_selection(self):
         if self.live_timer.isActive(): self.live_timer.stop(); self.recalculate_last()
         if self.context is None or self.history is None or self.result is None or self.auto_result is not None:
-            raise ValueError('Crie uma prévia com a varinha antes de usar esta ferramenta.')
+            raise ValueError(text('Create a wand preview before using this tool.'))
         return self.context
 
     def morph_action(self,operation):
@@ -1454,7 +1464,7 @@ class GeoMagicWand:
 
     def start_remove_island(self):
         try:
-            self.require_selection(); self.start_tool(True); self.draw_mode='island_pick'; self.status.setText('Clique no fragmento que deseja remover; Esc cancela.')
+            self.require_selection(); self.start_tool(True); self.draw_mode='island_pick'; self.status.setText(text('Click the fragment to remove. Esc cancels.'))
         except Exception as e: self.fail(e)
 
     def finish_remove_island(self,point):
@@ -1464,7 +1474,7 @@ class GeoMagicWand:
         except Exception as e: self.fail(e)
 
     def choose_preview_color(self):
-        col=QColorDialog.getColor(self.preview_color,self.dock,'Cor da prévia')
+        col=QColorDialog.getColor(self.preview_color,self.dock,text('Preview colour'))
         if col.isValid(): self.preview_color=col; self.update_preview_style()
 
     def update_preview_style(self,*args):
@@ -1484,17 +1494,17 @@ class GeoMagicWand:
     def start_manual_contact(self):
         try:
             self.require_selection()
-            if self.edit_ref is not None: raise ValueError('Colagem vetorial ainda não disponível ao editar feição existente.')
-            if self.result_parts is not None and len(self.result_parts)>1: raise ValueError('Há faces estruturais independentes. Confirme-as ou selecione apenas um lado para colagem manual.')
-            if not self.lines.currentLayer(): raise ValueError('Escolha uma camada de estruturas.')
+            if self.edit_ref is not None: raise ValueError(text('Manual vector snapping is unavailable while editing an existing feature.'))
+            if self.result_parts is not None and len(self.result_parts)>1: raise ValueError(text('The selection contains independent structural faces. Confirm them or select one side for manual snapping.'))
+            if not self.lines.currentLayer(): raise ValueError(text('Choose a structural line layer.'))
             self.start_tool(True); self.draw_mode='manual_contact'; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs()
-            self.status.setText('Clique em dois pontos do contorno amarelo próximos à mesma falha, depois botão direito ou Enter. Use tolerância estrutural suficiente.')
+            self.status.setText(text('Click two points on the yellow boundary near the same fault, then right-click or press Enter. Set a sufficient structural tolerance.'))
         except Exception as e: self.fail(e)
 
     def finish_manual_contact(self):
         c=self.require_selection()
-        if len(self.aoi_points)!=2: raise ValueError('Escolha exatamente dois pontos no contorno.')
-        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError('CRS do mapa alterado; redesenhe.')
+        if len(self.aoi_points)!=2: raise ValueError(text('Choose exactly two points on the boundary.'))
+        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError(text('The map CRS changed. Redraw the geometry.'))
         self.live_timer.stop(); self.last_op=None
         g,crs=self.result; grid=c['grid']; tr=transform(self.aoi_crs,crs) if self.aoi_crs!=crs else None
         pts=[tr.transform(p) if tr else p for p in self.aoi_points]; anchors=[np.array([p.x(),p.y()]) for p in pts]
@@ -1506,41 +1516,41 @@ class GeoMagicWand:
             return True
         out=manual_exact(g,lines,anchors,float(self.st.value()),c['res'],accept)
         self.vector_undo=(QgsGeometry(g),crs); self.draw_mode=False; self.draw_band.reset(GEOMETRY.LineGeometry)
-        self.set_vector_preview(out,crs,'Trecho colado à estrutura. Confirme agora; nova operação raster recalcula a prévia. Use Desfazer colagem vetorial para voltar.')
+        self.set_vector_preview(out,crs,text('Segment snapped to structure. Confirm now or use Undo vector snap to revert. A new raster operation recalculates the preview.'))
 
     def set_vector_preview(self,g,crs,message):
         self.result_parts=None; self.result=(g,crs); cc=self.canvas.mapSettings().destinationCrs(); mg=QgsGeometry(g)
         if cc!=crs: mg.transform(transform(crs,cc))
         self.preview.reset(GEOMETRY.PolygonGeometry); self.preview.setToGeometry(mg,cc); self.preview.show(); self.save.setEnabled(True)
-        self.area_live.setText(f'Área da prévia: {g.area()/1e6:.3f} km²'); self.status.setText(message)
+        self.area_live.setText(text('Preview area: {0:.3f} km²').format(g.area()/1e6)); self.status.setText(message)
 
     def undo_vector_contact(self):
-        if self.vector_undo is None: self.status.setText('Não há colagem vetorial manual a desfazer.'); return
-        g,crs=self.vector_undo; self.vector_undo=None; self.set_vector_preview(g,crs,'Colagem manual desfeita.')
+        if self.vector_undo is None: self.status.setText(text('No manual vector snap to undo.')); return
+        g,crs=self.vector_undo; self.vector_undo=None; self.set_vector_preview(g,crs,text('Manual snap undone.'))
 
     def progress_dialog(self,title):
-        dlg=QProgressDialog(title,'Cancelar',0,100,self.dock); dlg.setWindowModality(Qt.WindowModality.ApplicationModal); dlg.setMinimumDuration(0); dlg.setAutoClose(False); dlg.setAutoReset(False); dlg.setValue(0); dlg.show()
+        dlg=QProgressDialog(title,text('Cancel'),0,100,self.dock); dlg.setWindowModality(Qt.WindowModality.ApplicationModal); dlg.setMinimumDuration(0); dlg.setAutoClose(False); dlg.setAutoReset(False); dlg.setValue(0); dlg.show()
         def update(f):
             dlg.setValue(max(0,min(100,int(100*f)))); QApplication.processEvents()
-            if dlg.wasCanceled(): raise ValueError('Operação cancelada; nenhuma camada criada.')
+            if dlg.wasCanceled(): raise ValueError(text('Operation cancelled. No layer created.'))
         return dlg,update
 
     def start_contact_route(self):
-        if self.auto_result is not None: self.status.setText('Confirme ou cancele o AutoMap antes de traçar contatos.'); return
+        if self.auto_result is not None: self.status.setText(text('Confirm or cancel AutoMap before tracing contacts.')); return
         self.live_timer.stop(); self.start_tool(True); self.draw_mode='contact_route'; self.aoi_points=[]; self.aoi_crs=self.canvas.mapSettings().destinationCrs()
-        self.status.setText('Clique nas âncoras do contato; botão direito/Enter calcula. Use pontos intermediários para orientar o traçado.')
+        self.status.setText(text('Click contact anchors. Right-click or press Enter to calculate. Add intermediate points to guide the trace.'))
 
     def finish_contact_route(self):
-        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError('CRS do mapa alterado; redesenhe.')
+        if self.canvas.mapSettings().destinationCrs()!=self.aoi_crs: raise ValueError(text('The map CRS changed. Redraw the geometry.'))
         closed=self.contact_closed.isChecked(); anchors=list(self.aoi_points)
-        if len(anchors)<(3 if closed else 2): raise ValueError('Número insuficiente de âncoras.')
+        if len(anchors)<(3 if closed else 2): raise ValueError(text('Too few anchors.'))
         if closed: anchors.append(anchors[0])
-        dlg,update=self.progress_dialog('Calculando contatos…')
+        dlg,update=self.progress_dialog(text('Tracing contacts…'))
         try:
             # Use current AOI or a padded extent around anchors, independent of viewport.
             inputs=self.base_inputs+[(l,w,b) for l,w,b,h in self.extra]
             ref=next((l.currentLayer() for l,w,b in inputs if l.currentLayer() and w.value()>0),None)
-            if ref is None: raise ValueError('Selecione um raster ativo.')
+            if ref is None: raise ValueError(text('Select an active raster.'))
             crs=work_crs(self.canvas,ref); tr=transform(self.aoi_crs,crs) if self.aoi_crs!=crs else None
             ps=[tr.transform(p) if tr else p for p in anchors]; xs=[p.x() for p in ps]; ys=[p.y() for p in ps]; pad=self.contact_width.value()
             ex=QgsRectangle(min(xs)-pad,min(ys)-pad,max(xs)+pad,max(ys)+pad)
@@ -1560,11 +1570,11 @@ class GeoMagicWand:
                 g=QgsGeometry.fromPolygonXY([xy]); kind='Polygon'
                 if c['area'] is not None and not g.isEmpty(): g=polygon_only(g.intersection(c['area']))
             else: g=QgsGeometry.fromPolylineXY(xy); kind='LineString'
-            if g.isEmpty() or not g.isGeosValid(): raise ValueError('Traçado inválido ou auto-intersectante. Redesenhe as âncoras.')
+            if g.isEmpty() or not g.isGeosValid(): raise ValueError(text('Invalid or self-intersecting trace. Redraw the anchors.'))
             if g.isMultipart(): kind='Multi'+kind
-            layer=QgsVectorLayer(kind,'Geo Magic Wand — contato guiado','memory'); layer.setCrs(crs); f=QgsFeature(); f.setGeometry(g)
-            if not layer.dataProvider().addFeatures([f])[0]: raise ValueError('Falha ao criar camada de contato.')
-            update(1); layer.updateExtents(); QgsProject.instance().addMapLayer(layer); self.draw_mode=False; self.draw_band.reset(GEOMETRY.LineGeometry); self.status.setText('Contato guiado criado em camada temporária. Exporte para GeoPackage. Traçado na resolução de trabalho; não altera a seleção anterior.')
+            layer=QgsVectorLayer(kind,text('Geo Magic Wand — guided contact'),'memory'); layer.setCrs(crs); f=QgsFeature(); f.setGeometry(g)
+            if not layer.dataProvider().addFeatures([f])[0]: raise ValueError(text('Could not create the contact layer.'))
+            update(1); layer.updateExtents(); QgsProject.instance().addMapLayer(layer); self.draw_mode=False; self.draw_band.reset(GEOMETRY.LineGeometry); self.status.setText(text('Guided contact created in a temporary layer. Export to GeoPackage. The trace uses the working resolution and preserves the previous selection.'))
         finally: dlg.close()
 
     def write_tif(self,path,array,grid,byte=False):
@@ -1573,9 +1583,9 @@ class GeoMagicWand:
         folder=os.path.dirname(os.path.abspath(path)); fd,temp=tempfile.mkstemp(suffix='.tif',dir=folder); os.close(fd); os.unlink(temp)
         try:
             x0,y0,x1,y1,nx,ny,crs=grid; ds=gdal.GetDriverByName('GTiff').Create(temp,nx,ny,1,gdal.GDT_Byte if byte else gdal.GDT_Float32,options=['COMPRESS=LZW','TILED=YES'])
-            if ds is None: raise ValueError('Não foi possível criar GeoTIFF.')
+            if ds is None: raise ValueError(text('Could not create the GeoTIFF.'))
             ds.SetGeoTransform((x0,(x1-x0)/nx,0,y1,0,-(y1-y0)/ny)); ds.SetProjection(crs.toWkt()); b=ds.GetRasterBand(1); b.SetNoDataValue(255 if byte else -9999)
-            if b.WriteArray(np.where(np.isfinite(array),array,255 if byte else -9999).astype(np.uint8 if byte else np.float32))!=0: raise ValueError('Falha na escrita do raster.')
+            if b.WriteArray(np.where(np.isfinite(array),array,255 if byte else -9999).astype(np.uint8 if byte else np.float32))!=0: raise ValueError(text('Could not write the raster.'))
             b.FlushCache(); b=None; ds.FlushCache(); ds=None; os.replace(temp,path)
         finally:
             if os.path.exists(temp): os.unlink(temp)
@@ -1583,12 +1593,12 @@ class GeoMagicWand:
     def find_similar(self):
         try:
             c=self.require_selection()
-            if self.context_dirty: raise ValueError('Entradas alteradas. Inicie uma nova seleção de referência com a área desejada.')
-            if c['area'] is None: raise ValueError('Defina uma área de trabalho poligonal e crie novamente a seleção de referência.')
+            if self.context_dirty: raise ValueError(text('Inputs changed. Start a new reference selection using the desired area.'))
+            if c['area'] is None: raise ValueError(text('Define a polygonal work area and recreate the reference selection.'))
             g,crs=self.result; grid=c['grid']; ref=rasterize([g],grid,False); valid=c['valid'] & ~rasterize(self.manual_geoms(crs),grid)
-            path,_=QFileDialog.getSaveFileName(self.dock,'Salvar raster de similaridade (Cancelar = só polígonos)','','GeoTIFF (*.tif)')
+            path,_=QFileDialog.getSaveFileName(self.dock,text('Save similarity raster (Cancel for polygons only)'),'','GeoTIFF (*.tif)')
             if path and not path.lower().endswith('.tif'): path+='.tif'
-            dlg,update=self.progress_dialog('Buscando assinaturas semelhantes…')
+            dlg,update=self.progress_dialog(text('Searching for similar signatures…'))
             try:
                 score=similarity(c['bands'],c['weights'],valid,ref,lambda f:update(.65*f)); update(.68)
                 eligible=(score>=self.sim_threshold.value()) & ~ref
@@ -1596,37 +1606,37 @@ class GeoMagicWand:
                 from scipy import ndimage as ndi
                 from .engine import CROSS
                 labels,n=ndi.label(eligible,structure=CROSS); counts=np.bincount(labels.ravel()); keep=counts>=max(1,math.ceil(self.sim_min.value()*10000/c['res']**2)); keep[0]=False; labels=np.where(keep[labels],labels,0).astype(np.int32)
-                update(.78); layer=QgsVectorLayer('MultiPolygon','Geo Magic Wand — corpos semelhantes','memory'); layer.setCrs(crs); prov=layer.dataProvider(); prov.addAttributes([QgsField('target_id',FIELD_INT),QgsField('area_ha',FIELD_DOUBLE),QgsField('sim_mean',FIELD_DOUBLE)]); layer.updateFields()
+                update(.78); layer=QgsVectorLayer('MultiPolygon',text('Geo Magic Wand — similar bodies'),'memory'); layer.setCrs(crs); prov=layer.dataProvider(); prov.addAttributes([QgsField('target_id',FIELD_INT),QgsField('area_ha',FIELD_DOUBLE),QgsField('sim_mean',FIELD_DOUBLE)]); layer.updateFields()
                 sums=np.bincount(labels.ravel(),weights=np.where(labels>0,score,0).ravel()); nums=np.bincount(labels.ravel()); fs=[]
                 for i,(k,geom) in enumerate(polygonize_labels(labels,grid)):
                     geom=polygon_only(geom.intersection(c['area']))
                     if geom.isEmpty(): continue
                     geom.convertToMultiType(); f=QgsFeature(layer.fields()); f.setGeometry(geom); f.setAttributes([int(k),geom.area()/10000,float(sums[k]/nums[k])]); fs.append(f)
                     if i%100==0: update(.78+.17*min(1,i/max(1,int(keep.sum()))))
-                if fs and not prov.addFeatures(fs)[0]: raise ValueError('Falha ao criar alvos.')
+                if fs and not prov.addFeatures(fs)[0]: raise ValueError(text('Could not create target features.'))
                 update(1)
-                if path: self.write_tif(path,score,grid); r=QgsRasterLayer(path,'Geo Magic Wand — similaridade'); QgsProject.instance().addMapLayer(r)
+                if path: self.write_tif(path,score,grid); r=QgsRasterLayer(path,text('Geo Magic Wand — similarity')); QgsProject.instance().addMapLayer(r)
                 if fs: layer.updateExtents(); QgsProject.instance().addMapLayer(layer)
-                self.status.setText(f'{len(fs)} alvos semelhantes fora da referência. Similaridade é um índice, não probabilidade litológica.'+(' Raster salvo.' if path else ''))
+                self.status.setText(text('{0} similar targets outside the reference area. Similarity is an index and does not estimate lithological probability.').format(len(fs))+(text(' Raster saved.') if path else ''))
             finally: dlg.close()
         except Exception as e: self.fail(e)
 
     def export_mask(self):
         try:
-            c=self.require_selection(); path,_=QFileDialog.getSaveFileName(self.dock,'Salvar máscara da prévia','','GeoTIFF (*.tif)')
+            c=self.require_selection(); path,_=QFileDialog.getSaveFileName(self.dock,text('Save preview mask'),'','GeoTIFF (*.tif)')
             if not path: return
             if not path.lower().endswith('.tif'): path+='.tif'
             g,crs=self.result; a=rasterize([g],c['grid'],False).astype(np.float32); a[c['area_block']]=np.nan
-            self.write_tif(path,a,c['grid'],True); self.status.setText('Máscara exportada: 1 = seleção, 0 = exterior, 255 = fora da área de trabalho; limitada à grade atual.')
+            self.write_tif(path,a,c['grid'],True); self.status.setText(text('Mask exported on the current grid. 1 = selection, 0 = outside selection, 255 = outside work area.'))
         except Exception as e: self.fail(e)
 
     def export_stats(self):
         try:
-            c=self.require_selection(); path,_=QFileDialog.getSaveFileName(self.dock,'Salvar estatísticas','','CSV (*.csv)')
+            c=self.require_selection(); path,_=QFileDialog.getSaveFileName(self.dock,text('Save statistics'),'','CSV (*.csv)')
             if not path: return
             if not path.lower().endswith('.csv'): path+='.csv'
             g,crs=self.result; rows=stats_rows(c['arrays'],c['input_names'],rasterize([g],c['grid'],False))
             with open(path,'w',encoding='utf-8-sig',newline='') as f:
-                w=csv.writer(f,delimiter=';'); w.writerow(['raster','n','min','p10','median','mean','p90','max','area_km2','perimeter_km','cell_m','crs']); w.writerows([list(r)+[g.area()/1e6,g.length()/1000,c['res'],crs.authid()] for r in rows])
-            self.status.setText('Estatísticas CSV exportadas; valores brutos reamostrados na grade de trabalho.')
+                w=csv.writer(f,delimiter=';'); w.writerow([text('Raster'),text('Valid cells'),text('Minimum'),'P10',text('Median'),text('Mean'),'P90',text('Maximum'),text('Area (km²)'),text('Perimeter (km)'),text('Cell size (m)'),text('CRS')]); w.writerows([list(r)+[g.area()/1e6,g.length()/1000,c['res'],crs.authid()] for r in rows])
+            self.status.setText(text('Statistics exported to CSV using raw values resampled to the working grid.'))
         except Exception as e: self.fail(e)

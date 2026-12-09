@@ -1,4 +1,5 @@
 """Editable starting points; no profiles modify or choose input layers."""
+from .i18n import text
 DEFAULTS = dict(norm=0, radius=1, tol=15, grow_mode=0, bg=70,
                 filter=0, filter_radius=1, cell=0, sw=70, sd=150,
                 selected=False, mode=3, st=300, smooth=3, simpl=50,
@@ -10,10 +11,11 @@ DEFAULTS = dict(norm=0, radius=1, tol=15, grow_mode=0, bg=70,
 # Built-in profiles change only the selection mode. Each mode has its own
 # session tolerance. Full settings are loaded only by explicit custom presets/reset.
 MODE_TOLERANCES = {0:15, 1:20, 2:15, 3:85, 4:85}
-PROFILES = {
-    'Padrão': dict(grow_mode=0),
-    'Anomalia alta': dict(grow_mode=3),
-    'Anomalia baixa': dict(grow_mode=4),
-    'Similaridade relativa': dict(grow_mode=1),
-    'Assinatura composicional': dict(grow_mode=2),
-}
+def profile_options():
+    return {
+        'absolute': (text('Default'), 0),
+        'high': (text('High anomaly'), 3),
+        'low': (text('Low anomaly'), 4),
+        'relative': (text('Relative similarity'), 1),
+        'composition': (text('Compositional signature'), 2),
+    }

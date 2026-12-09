@@ -1,4 +1,5 @@
 """Numerical core; no dependency on QGIS or GDAL."""
+from .i18n import text
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.sparse import coo_matrix
@@ -20,7 +21,7 @@ def grow(arrays, weights, seed, tolerance, blocked=None):
         finite = np.isfinite(a)
         valid &= finite
         if not finite[seed]:
-            raise ValueError('Clique sobre NoData em um canal ativo.')
+            raise ValueError(text('The clicked cell contains NoData in an active channel.'))
         lo, hi = np.percentile(a[finite], [2, 98])
         scale = float(hi-lo)
         if scale <= 0:
@@ -31,11 +32,11 @@ def grow(arrays, weights, seed, tolerance, blocked=None):
         d2 += w*z*z
         total += w
     if total <= 0:
-        raise ValueError('Nenhum canal ativo com variação radiométrica na janela.')
+        raise ValueError(text('No active channel has radiometric variation within this window.'))
     if blocked is not None:
         valid &= ~blocked
     if not valid[seed]:
-        raise ValueError('Clique em NoData ou sobre uma barreira.')
+        raise ValueError(text('The clicked cell contains NoData or lies on a barrier.'))
     eligible = valid & (d2 <= total*tolerance*tolerance)
     marker = np.zeros(shape, bool)
     marker[seed] = True
@@ -46,7 +47,7 @@ def slope_edges(slope):
     """Magnitude of local slope change, robustly scaled to [0,1]."""
     valid = np.isfinite(slope)
     if not valid.any():
-        raise ValueError('Slope sem dados válidos na janela.')
+        raise ValueError(text('The slope raster has no valid data within this window.'))
     z = np.where(valid, slope, 0).astype(np.float32)
     gy, gx = np.gradient(z)
     good = ndi.binary_erosion(valid, structure=CROSS, border_value=0)
@@ -80,7 +81,7 @@ def refine(mask, valid, slope, seed, width_px, strength, links=None):
     if n == 0:
         return mask.copy()
     if n > 200000:
-        raise ValueError('Faixa de ajuste muito extensa (>200 mil células). Reduza a janela ou a distância.')
+        raise ValueError(text('The adjustment zone exceeds 200,000 cells. Reduce the window or the adjustment distance.'))
     idx = np.full(mask.shape, -1, dtype=np.int32)
     idx[band] = np.arange(n, dtype=np.int32)
     rr, cc = np.where(band)
@@ -136,7 +137,7 @@ def features(arrays, weights, mode='linear', allowed=None):
     valid=np.ones(arrays[0].shape,bool) if allowed is None else np.asarray(allowed,bool).copy()
     active=[(np.asarray(a,dtype=np.float32),w) for a,w in zip(arrays,weights) if w>0]
     for a,w in active: valid &= np.isfinite(a)
-    if not valid.any(): raise ValueError('Sem dados válidos comuns na área de trabalho.')
+    if not valid.any(): raise ValueError(text('The input rasters share no valid cells in the work area.'))
     bands=[]; ws=[]
     for a,w in active:
         z=a
@@ -148,14 +149,14 @@ def features(arrays, weights, mode='linear', allowed=None):
         if scale<=0: scale=float(np.ptp(z[valid]))
         if scale<=0: continue
         bands.append(np.where(valid,(z-lo)/scale,0).astype(np.float32)); ws.append(w)
-    if not bands: raise ValueError('Nenhum canal ativo com variação na área de trabalho.')
+    if not bands: raise ValueError(text('No active channel varies within the work area.'))
     return bands,np.asarray(ws,dtype=np.float32)/sum(ws),valid
 
 
 def grow_prepared(bands,weights,valid,seed,tolerance,radius=1,links=None):
     r,c=seed
     if not (0<=r<valid.shape[0] and 0<=c<valid.shape[1]) or not valid[r,c]:
-        raise ValueError('Clique fora da área válida, em NoData ou sobre uma barreira.')
+        raise ValueError(text('The click falls outside the valid area, on NoData or on a barrier.'))
     sl,good=local_good(valid,seed,radius,links); d2=np.zeros(valid.shape,np.float32)
     for b,w in zip(bands,weights):
         center=float(np.median(b[sl][good])); d2 += w*(b-center)**2
@@ -188,12 +189,12 @@ class MaskHistory:
         return kept if kept else (None if new.any() else ())
     def apply(self,region,op,anchor=None):
         region=np.asarray(region,bool)
-        if region.shape!=self.shape: raise ValueError('Máscara incompatível.')
+        if region.shape!=self.shape: raise ValueError(text('Incompatible mask.'))
         old=self.current
         if op=='add': new=old|region
         elif op=='subtract': new=old&~region
         elif op=='replace': new=region
-        else: raise ValueError('Operação desconhecida.')
+        else: raise ValueError(text('Unknown operation.'))
         anchors=self.next_anchors(self.anchors,new,op,anchor)
         if np.array_equal(old,new) and anchors==self.anchors: return
         self.states=self.states[:self.index+1]+[np.packbits(new.ravel())]
@@ -248,7 +249,7 @@ def grow_multi(arrays,weights,seeds,tolerance,blocked=None,radius=1,mode='linear
     if blocked is not None: valid &= ~blocked
     marker=np.zeros_like(valid); eligible=np.zeros_like(valid)
     for r,c in seeds:
-        if not valid[r,c]: raise ValueError('Semente sobre NoData ou barreira.')
+        if not valid[r,c]: raise ValueError(text('The seed cell contains NoData or lies on a barrier.'))
         marker[r,c]=True
         sl=(slice(max(0,r-radius),r+radius+1),slice(max(0,c-radius),c+radius+1))
         good=valid[sl]
@@ -265,7 +266,7 @@ def auto_domains(arrays,weights,allowed,nclasses,mode='linear',passes=1,min_pixe
     from scipy.cluster.vq import kmeans2, vq
     bands,ws,valid=features(arrays,weights,mode,allowed)
     count=int(valid.sum())
-    if count<nclasses: raise ValueError('Poucos pixels válidos para o número de classes.')
+    if count<nclasses: raise ValueError(text('Too few valid pixels for the requested number of classes.'))
     data=np.column_stack([b[valid]*np.sqrt(w) for b,w in zip(bands,ws)]).astype(np.float32)
     rng=np.random.RandomState(42); sample=data[rng.choice(count,min(count,50000),replace=False)]
     # deterministic k-means++ initialization, compatible with older SciPy
@@ -299,23 +300,22 @@ def cell_inside(shape, seed):
 
 def click_problem(context, seed):
     if not cell_inside(context['valid'].shape,seed):
-        return ('Clique fora da janela de processamento. Clique normal para iniciar nova seleção; '
-                'verifique o limite da área de trabalho ou a cobertura do raster.')
+        return (text('Click outside the processing window. Start a new selection with a plain click and check the work area and raster coverage.'))
     causes=[]
-    if context['area_block'][seed]: causes.append('fora do polígono de interesse')
-    if context['structural_block'][seed]: causes.append('sobre barreira estrutural')
-    if context['existing_block'][seed]: causes.append('sobre polígono existente (impedir sobreposição ativo)')
+    if context['area_block'][seed]: causes.append(text('outside the area of interest'))
+    if context['structural_block'][seed]: causes.append(text('on a structural barrier'))
+    if context['existing_block'][seed]: causes.append(text('inside an existing polygon with overlap prevention enabled'))
     missing=[n for n,a in zip(context['input_names'],context['arrays']) if not np.isfinite(a[seed])]
-    if missing: causes.append('NoData nos rasters: '+', '.join(missing))
-    if causes: return 'Clique bloqueado: '+'; '.join(causes)+'.'
-    if not context['valid'][seed]: return 'Clique inválido na máscara de processamento.'
+    if missing: causes.append(text('NoData in rasters: ')+', '.join(missing))
+    if causes: return text('Click blocked: ')+'; '.join(causes)+'.'
+    if not context['valid'][seed]: return text('Invalid cell in the processing mask.')
     return None
 
 
 def filter_arrays(arrays, valid, kind, radius):
     """Filter without extending data into NoData; nearest valid fills only for convolution."""
     if kind == 'none' or radius <= 0: return arrays
-    if not valid.any(): raise ValueError('Sem pixels válidos para filtrar.')
+    if not valid.any(): raise ValueError(text('No valid pixels to filter.'))
     idx=ndi.distance_transform_edt(~valid,return_distances=False,return_indices=True)
     out=[]
     for a in arrays:
@@ -329,7 +329,7 @@ def filter_arrays(arrays, valid, kind, radius):
 def grow_adaptive(arrays, weights, bands, ws, valid, seed, tolerance, radius=1, mode='absolute', percentile=70, links=None, diagnostics=None):
     """Connected selection; conservative similarity fallback if the anomaly seed lacks contrast."""
     if mode=='absolute': return grow_prepared(bands,ws,valid,seed,tolerance,radius,links)
-    if not cell_inside(valid.shape,seed) or not valid[seed]: raise ValueError('Semente inválida.')
+    if not cell_inside(valid.shape,seed) or not valid[seed]: raise ValueError(text('Invalid seed cell.'))
     r,c=seed; sl,good=local_good(valid,seed,radius,links)
     w=np.asarray(weights,dtype=float); w/=w.sum()
     if mode in ('high','low'):
@@ -359,22 +359,22 @@ def grow_adaptive(arrays, weights, bands, ws, valid, seed, tolerance, radius=1, 
             scale=max(abs(center),floor); d2+=weight*((a-center)/scale)**2
         eligible=d2<=tolerance**2
     elif mode=='composition':
-        if len(arrays)<2: raise ValueError('Modo composicional exige pelo menos dois canais positivos.')
+        if len(arrays)<2: raise ValueError(text('Compositional mode requires at least two positive channels.'))
         # Scale each channel by a fixed robust positive reference before comparing proportions.
         comp=[]
         for a in arrays:
             v=a[valid]
-            if np.any(v<0): raise ValueError('Modo composicional exige canais não negativos. Use relativo para dados com sinal.')
+            if np.any(v<0): raise ValueError(text('Compositional mode requires nonnegative channels. Use relative similarity for signed data.'))
             pos=v[v>0]
-            if not pos.size: raise ValueError('Canal composicional sem valores positivos.')
+            if not pos.size: raise ValueError(text('A compositional channel has no positive values.'))
             comp.append(np.maximum(a,0)/max(float(np.median(pos)),1e-12))
         total=np.sum(comp,axis=0); ok=valid & (total>0)
-        if not ok[seed]: raise ValueError('Soma composicional nula na semente.')
+        if not ok[seed]: raise ValueError(text('The channel sum at the seed is zero.'))
         d2=np.zeros(valid.shape,np.float32); good=good & ok[sl]
         for a,weight in zip(comp,w):
             z=np.divide(a,total,out=np.zeros_like(a),where=total>0); center=float(np.median(z[sl][good])); d2+=weight*(z-center)**2
         eligible=ok & (d2<=tolerance**2)
-    else: raise ValueError('Modo de seleção desconhecido.')
+    else: raise ValueError(text('Unknown selection mode.'))
     marker=np.zeros_like(valid); marker[seed]=True
     return reachable(valid & (eligible|marker),seed,links)
 
@@ -384,7 +384,7 @@ def expanded_history(history, shape, row_offset, col_offset):
     h=MaskHistory(shape,history.limit); h.states=[]; h.index=history.index
     nr,nc=history.shape
     if min(row_offset,col_offset)<0 or row_offset+nr>shape[0] or col_offset+nc>shape[1]:
-        raise ValueError('Nova janela não contém a anterior.')
+        raise ValueError(text('The new window does not contain the previous window.'))
     for state in history.states:
         old=np.unpackbits(state,count=nr*nc).reshape(history.shape)
         arr=np.zeros(shape,bool); arr[row_offset:row_offset+nr,col_offset:col_offset+nc]=old

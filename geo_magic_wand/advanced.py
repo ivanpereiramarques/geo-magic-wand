@@ -1,4 +1,5 @@
 """Numerical tools independent of QGIS. All distances in grid cells or map units as documented."""
+from .i18n import text
 import heapq
 import math
 import numpy as np
@@ -31,22 +32,22 @@ def morphology(mask, valid, operation, radius, links=None):
     if operation=='contract': return erode(mask)
     if operation=='close': return (erode(dilate(mask))|mask)&valid | (mask & ~valid)
     if operation=='open': return dilate(erode(mask))&mask
-    raise ValueError('Operação desconhecida.')
+    raise ValueError(text('Unknown operation.'))
 
 
 def remove_component(mask,seed,links=None):
     r,c=seed
     if not(0<=r<mask.shape[0] and 0<=c<mask.shape[1]) or not mask[r,c]:
-        raise ValueError('Clique dentro da ilha a remover.')
+        raise ValueError(text('Click inside the island to remove.'))
     labels,_=component_labels(mask,links) if links is not None else ndi.label(mask,structure=CROSS)
-    if not labels[r,c]: raise ValueError('Clique dentro de uma célula selecionada, fora da linha de limite.')
+    if not labels[r,c]: raise ValueError(text('Click in a selected cell away from the boundary.'))
     return mask & (labels!=labels[r,c])
 
 
 def similarity(bands,weights,valid,reference,callback=None):
     """Robust standardized distance to polygon signature; score, not probability."""
     reference=np.asarray(reference,bool)&valid
-    if reference.sum()<3: raise ValueError('A referência precisa de pelo menos 3 células válidas.')
+    if reference.sum()<3: raise ValueError(text('The reference area needs at least three valid cells.'))
     d2=np.zeros(valid.shape,np.float32)
     for i,(b,w) in enumerate(zip(bands,weights)):
         v=b[reference]; lo,center,hi=np.percentile(v,[16,50,84]); scale=max(float(hi-lo)/2,0.035)
@@ -77,9 +78,9 @@ def route(cost,start,end,width,callback=None):
     """8-neighbour A* in a finite corridor; no diagonal through invalid corners."""
     h,w=cost.shape; r,c=map(int,start); t,u=map(int,end)
     if not(0<=r<h and 0<=c<w and 0<=t<h and 0<=u<w) or not np.isfinite(cost[r,c]) or not np.isfinite(cost[t,u]):
-        raise ValueError('Extremos do contato fora da área válida.')
+        raise ValueError(text('The contact endpoints lie outside the valid area.'))
     pad=max(1,int(math.ceil(width))); y0=max(0,min(r,t)-pad); y1=min(h,max(r,t)+pad+1); x0=max(0,min(c,u)-pad); x1=min(w,max(c,u)+pad+1)
-    if (y1-y0)*(x1-x0)>500000: raise ValueError('Trecho muito longo. Insira pontos intermediários ou reduza a faixa de busca.')
+    if (y1-y0)*(x1-x0)>500000: raise ValueError(text('Segment too long. Add intermediate points or narrow the search corridor.'))
     z=cost[y0:y1,x0:x1].copy(); r-=y0;t-=y0;c-=x0;u-=x0
     yy,xx=np.ogrid[:z.shape[0],:z.shape[1]]; dr=t-r; dc=u-c
     f=np.clip(((yy-r)*dr+(xx-c)*dc)/max(1,dr*dr+dc*dc),0,1)
@@ -105,7 +106,7 @@ def route(cost,start,end,width,callback=None):
             j=k*W+l; nd=d+length*.5*float(z[a,b]+z[k,l])
             if nd<dist[j]:
                 dist[j]=nd; prev[j]=i; heapq.heappush(q,(nd+lower*math.hypot(k-t,l-u),nd,j))
-    raise ValueError('Não foi encontrado caminho válido. Aumente a faixa ou reposicione os pontos.')
+    raise ValueError(text('No valid path found. Widen the search corridor or reposition the points.'))
 
 
 def project_line(point,line):
@@ -126,7 +127,7 @@ def line_substring(line,a,b):
 def densify_ring(ring,step):
     ring=np.asarray(ring,float); parts=[]
     counts=np.maximum(1,np.ceil(np.linalg.norm(np.diff(ring,axis=0),axis=1)/step)).astype(np.int64)
-    if counts.sum()>200000: raise ValueError('Contorno excessivamente detalhado.')
+    if counts.sum()>200000: raise ValueError(text('Boundary has too many vertices.'))
     for a,b,n in zip(ring[:-1],ring[1:],counts):
         parts.append(a+np.arange(n)[:,None]/n*(b-a))
     return np.vstack(parts)
@@ -135,9 +136,9 @@ def densify_ring(ring,step):
 def splice_arc(ring,line,i,j):
     """Replace forward ring arc i→j with exact line substring + endpoint connectors."""
     ring=np.asarray(ring,float); n=len(ring)
-    if i==j: raise ValueError('Âncoras coincidentes.')
+    if i==j: raise ValueError(text('The anchors coincide.'))
     _,a,_=project_line(ring[i],line); _,b,_=project_line(ring[j],line)
-    if abs(a-b)<1e-8: raise ValueError('Trecho estrutural sem extensão.')
+    if abs(a-b)<1e-8: raise ValueError(text('The structural segment has zero length.'))
     sub=line_substring(line,a,b); tail=ring[(np.arange(j,j+(i-j)%n+1)%n)]
     out=np.vstack([ring[i],sub,tail]); keep=np.r_[True,np.linalg.norm(np.diff(out,axis=0),axis=1)>1e-9]; out=out[keep]
     if np.linalg.norm(out[0]-out[-1])>1e-9: out=np.vstack([out,out[0]])

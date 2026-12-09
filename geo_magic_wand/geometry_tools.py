@@ -1,29 +1,29 @@
 """Pure numerical helpers for editing masks and inspecting raw raster values."""
+from .i18n import text
 import numpy as np
 from scipy import ndimage as ndi
 from .engine import CROSS
 
 SCALES = {
-    'Personalizado': None,
-    '1:10.000': (5, .04, .02),
-    '1:25.000': (12.5, .25, .125),
-    '1:50.000': (25, 1, .5),
-    '1:100.000': (50, 4, 2),
-    '1:250.000': (125, 25, 12.5),
-    '1:500.000': (250, 100, 50),
+    10000: (5, .04, .02),
+    25000: (12.5, .25, .125),
+    50000: (25, 1, .5),
+    100000: (50, 4, 2),
+    250000: (125, 25, 12.5),
+    500000: (250, 100, 50),
 }
 
 def cut_keep(mask, cut, seed):
     """Cut one connected component; keep the clicked side and other islands."""
     mask=np.asarray(mask,bool); cut=np.asarray(cut,bool)
-    if mask.shape != cut.shape: raise ValueError('Máscara de corte incompatível.')
+    if mask.shape != cut.shape: raise ValueError(text('Incompatible cut mask.'))
     r,c=seed
     if not (0<=r<mask.shape[0] and 0<=c<mask.shape[1]) or not mask[r,c] or cut[r,c]:
-        raise ValueError('Clique dentro do lado que deseja manter, longe da linha de corte.')
+        raise ValueError(text('Click inside the side to keep, away from the cut line.'))
     original,_=ndi.label(mask,structure=CROSS)
     body=original==original[r,c]
     parts,n=ndi.label(body & ~cut,structure=CROSS)
-    if n<2: raise ValueError('A linha não dividiu esse corpo. Atravesse o polígono de um lado ao outro.')
+    if n<2: raise ValueError(text('The line did not split this body. Draw across the polygon from edge to edge.'))
     keep=parts==parts[r,c]
     # Give cut pixels to their nearest surviving side, avoiding a deliberate pixel gap.
     nearest=ndi.distance_transform_edt(parts==0,return_distances=False,return_indices=True)

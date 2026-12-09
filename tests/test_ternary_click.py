@@ -3,6 +3,9 @@ import os
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from string import Formatter
+from xml.etree import ElementTree
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -12,6 +15,8 @@ from qgis.gui import QgsMapCanvas, QgsCollapsibleGroupBox
 from qgis.PyQt.QtWidgets import QMainWindow, QScrollArea, QCheckBox
 
 from geo_magic_wand.plugin import GeoMagicWand
+from geo_magic_wand.i18n import install, remove, text
+from geo_magic_wand.presets import profile_options
 
 
 class TernaryClickTest(unittest.TestCase):
@@ -52,6 +57,24 @@ class TernaryClickTest(unittest.TestCase):
         toggle.click()
         self.assertEqual(weight.value(), 37)
         window.close()
+
+    def test_translation_catalogs(self):
+        catalogs = Path(__file__).resolve().parents[1] / 'geo_magic_wand' / 'i18n'
+        for locale, catalog in [('pt_BR', 'pt_BR'), ('en_GB', 'en'), ('de_DE', 'en')]:
+            translator = install(locale)
+            try:
+                for msg in ElementTree.parse(catalogs / (catalog + '.ts')).iterfind('.//message'):
+                    source = msg.findtext('source')
+                    translated = text(source)
+                    self.assertEqual(translated, msg.findtext('translation'))
+                    def fields(template):
+                        return sorted((k, f) for _, k, f, _ in Formatter().parse(template) if k is not None)
+                    self.assertEqual(fields(source), fields(translated))
+                self.assertEqual(profile_options()['high'][1], 3)
+                self.assertEqual(profile_options()['high'][0],
+                                 'Anomalia alta' if catalog == 'pt_BR' else 'High anomaly')
+            finally:
+                remove(translator)
 
     def test_click_reuse_and_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:

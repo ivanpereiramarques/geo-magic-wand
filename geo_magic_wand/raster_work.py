@@ -1,4 +1,5 @@
 """Preparação raster. Cada execução abre seus próprios datasets GDAL."""
+from .i18n import text
 from contextlib import contextmanager
 from time import perf_counter
 
@@ -14,7 +15,7 @@ def measure(records, stage):
     try:
         yield
     finally:
-        records.append(f'{stage} = {perf_counter() - start:.3f} s')
+        records.append(text('{0} = {1:.3f} s').format(stage, perf_counter() - start))
 
 
 class PreparationCanceled(Exception):
@@ -38,34 +39,34 @@ def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
         key = (uri, src_wkt, band)
         if key in aligned:
             return aligned[key]
-        label = f'{name} banda {band}'
+        label = text('{0} band {1}').format(name, band)
         if uri not in datasets:
-            with measure(records, f'{name} abertura'):
+            with measure(records, text('{0} open').format(name)):
                 datasets[uri] = gdal.Open(uri, gdal.GA_ReadOnly)
             if datasets[uri] is None:
-                raise ValueError('Não foi possível abrir ' + name + ' via GDAL.')
+                raise ValueError(text('Could not open ') + name + text(' via GDAL.'))
         ds = datasets[uri]
         if not 1 <= band <= ds.RasterCount:
-            raise ValueError('Banda inexistente: ' + label)
+            raise ValueError(text('Band does not exist: ') + label)
         if ds.RasterCount > 1:
-            with measure(records, label + ' seleção VRT'):
+            with measure(records, label + text(' VRT band selection')):
                 ds = gdal.Translate('', ds, format='VRT', bandList=[band])
             if ds is None:
-                raise ValueError('Falha ao selecionar ' + label)
+                raise ValueError(text('Could not select ') + label)
 
         def warp_progress(fraction, message, data):
             progress(100 * (index + fraction) / total_steps)
             return int(not canceled())
 
-        with measure(records, label + ' leitura da fonte e reamostragem bilinear'):
+        with measure(records, label + text(' source read and bilinear resampling')):
             out = gdal.Warp('', ds, format='MEM', outputBounds=bounds, width=width,
                             height=height, srcSRS=src_wkt, dstSRS=dst_wkt,
                             outputType=gdal.GDT_Float32, dstNodata=float('nan'),
                             resampleAlg='bilinear', callback=warp_progress)
         check()
         if out is None:
-            raise ValueError('Falha no alinhamento de ' + label)
-        with measure(records, label + ' leitura para NumPy'):
+            raise ValueError(text('Could not align ') + label)
+        with measure(records, label + text(' read into NumPy')):
             array = out.GetRasterBand(1).ReadAsArray()
             array[~np.isfinite(array)] = np.nan
         aligned[key] = array
@@ -79,14 +80,14 @@ def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
     datasets.clear()
     slope_array = arrays.pop() if slope else None
     check()
-    with measure(records, 'máscara comum e filtro'):
+    with measure(records, text('Common mask and filter')):
         common = allowed.copy()
         for array in arrays:
             common &= np.isfinite(array)
         filtered = filter_arrays(arrays, common, kind, radius)
     progress(100 * (total_steps - 1) / total_steps)
     check()
-    with measure(records, 'normalização multibanda'):
+    with measure(records, text('Multiband normalization')):
         bands, ws, base_valid = features(filtered, weights, norm, allowed)
     check()
     progress(100)
