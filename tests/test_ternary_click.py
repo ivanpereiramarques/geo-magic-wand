@@ -1,4 +1,5 @@
 """Run with the QGIS Python interpreter and QT_QPA_PLATFORM=offscreen."""
+import csv
 import os
 import tempfile
 import time
@@ -10,7 +11,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 from osgeo import gdal, osr
-from qgis.core import QgsApplication, QgsRasterLayer, QgsProject, QgsPointXY
+from qgis.core import QgsApplication, QgsRasterLayer, QgsProject, QgsPointXY, QgsVectorLayer
+from qgis.PyQt.QtGui import QPalette, QColor
 from qgis.gui import QgsMapCanvas, QgsCollapsibleGroupBox
 from qgis.PyQt.QtWidgets import QMainWindow, QScrollArea, QCheckBox
 
@@ -57,6 +59,44 @@ class TernaryClickTest(unittest.TestCase):
         toggle.click()
         self.assertEqual(weight.value(), 37)
         window.close()
+
+    def test_dark_palette_and_portuguese_controls(self):
+        window, canvas = QMainWindow(), QgsMapCanvas()
+        palette = window.palette()
+        roles = QPalette.ColorRole
+        palette.setColor(roles.Window, QColor('#262626'))
+        palette.setColor(roles.WindowText, QColor('#eeeeee'))
+        window.setPalette(palette)
+        iface = Mock()
+        iface.mapCanvas.return_value = canvas
+        iface.mainWindow.return_value = window
+        iface.addDockWidget.side_effect = window.addDockWidget
+        window.setCentralWidget(canvas)
+        window.resize(1366, 768)
+        with patch('geo_magic_wand.plugin.install', side_effect=lambda: install('pt_BR')):
+            wand = GeoMagicWand(iface)
+        try:
+            wand.build()
+            window.show()
+            self.app.processEvents()
+            self.assertEqual(wand.pick.text(), 'Selecionar')
+            self.assertEqual(wand.status.palette().color(roles.WindowText), QColor('#eeeeee'))
+            idx = wand.profile.findData('high')
+            wand.profile.setCurrentIndex(idx)
+            wand.apply_profile(wand.profile.currentData())
+            self.assertEqual(wand.grow_mode.currentIndex(), 3)
+            self.assertEqual(wand.tol.value(), 85)
+            self.assertIn('Anomalia alta', wand.status.text())
+            scroll = wand.dock.findChild(QScrollArea)
+            for group in wand.dock.findChildren(QgsCollapsibleGroupBox):
+                group.setCollapsed(False)
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0, group.title())
+                group.setCollapsed(True)
+        finally:
+            remove(wand.translator)
+            window.close()
 
     def test_translation_catalogs(self):
         catalogs = Path(__file__).resolve().parents[1] / 'geo_magic_wand' / 'i18n'
@@ -138,6 +178,26 @@ class TernaryClickTest(unittest.TestCase):
                 wait()
                 self.assertIs(wand.context, context)
                 np.testing.assert_array_equal(wand.history.current, saved)
+            report = os.path.join(tmp, 'stats.csv')
+            lang = install('pt_BR')
+            try:
+                with patch('geo_magic_wand.plugin.QFileDialog.getSaveFileName', return_value=(report, '')):
+                    wand.export_stats()
+                with open(report, encoding='utf-8-sig', newline='') as stream:
+                    rows = list(csv.reader(stream, delimiter=';'))
+                self.assertEqual(rows[0][1], 'Células válidas')
+                self.assertEqual(len(rows), 4)
+            finally:
+                remove(lang)
+            wand.attr_mode.setCurrentIndex(3)
+            wand.insert()
+            wand.fail.assert_not_called()
+            target = wand.dest.currentLayer()
+            self.assertIsInstance(target, QgsVectorLayer)
+            self.assertTrue(target.isEditable())
+            self.assertGreater(target.featureCount(), 0)
+            target.undoStack().undo()
+            self.assertEqual(target.featureCount(), 0)
             project.removeAllMapLayers()
 
 

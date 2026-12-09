@@ -1,10 +1,10 @@
-from .i18n import text
 """Partition polygons by original vector lines, without a raster exclusion strip.
 
 QGIS/GEOS nodes the original linework with the polygon rings before polygonizing.
 No extrapolation of dangling lines. Partitioning is performed twice: once to
 identify the clicked face(s), and once after cartographic finishing.
 """
+from .i18n import text
 from qgis.core import QgsGeometry
 from .structural import _polygon_parts, _boundary_lines
 

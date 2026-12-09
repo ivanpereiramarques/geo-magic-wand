@@ -523,8 +523,8 @@
       <translation>Error: </translation>
     </message>
     <message>
-      <source>Export preview mask (GeoTIFF)</source>
-      <translation>Export preview mask (GeoTIFF)</translation>
+      <source>Export mask (GeoTIFF)</source>
+      <translation>Export mask (GeoTIFF)</translation>
     </message>
     <message>
       <source>Export statistics (CSV)</source>

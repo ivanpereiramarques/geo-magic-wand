@@ -37,7 +37,7 @@ from qgis.analysis import QgsGeometrySnapper
 from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, expanded_history
 
 MAX_CELLS = 3000000
-PLUGIN_VERSION = '0.6.25'
+PLUGIN_VERSION = '0.7.0'
 
 
 def spin(lo, hi, val, suffix='', step=1):
@@ -274,7 +274,7 @@ class GeoMagicWand:
         self.applying_settings=False; self.mode_tolerances=dict(MODE_TOLERANCES); self.active_grow_mode=DEFAULTS['grow_mode']; self.last_op=None; self.manual_lines=[]; self.manual_band=None; self.preview=None; self.seed=None; self.seeds=[]; self.auto_result=None; self.auto_mode=False; self.result=None; self.result_parts=None; self.target_snapshot=None
 
     def initGui(self):
-        self.action=QAction('Geo Magic Wand',self.iface.mainWindow())
+        self.action=QAction(QIcon(os.path.join(os.path.dirname(__file__),'icon.png')), 'Geo Magic Wand',self.iface.mainWindow())
         self.action.triggered.connect(self.show); self.iface.addPluginToMenu('&Geo Magic Wand',self.action)
         self.iface.addToolBarIcon(self.action)
 
@@ -378,7 +378,7 @@ class GeoMagicWand:
         il.addLayout(h)
         stats_export=QPushButton(text('Export statistics (CSV)')); stats_export.clicked.connect(self.export_stats); il.addWidget(stats_export)
         # Keep optional mask export in advanced options rather than a separate tab.
-        b=QPushButton(text('Export preview mask (GeoTIFF)')); b.clicked.connect(self.export_mask); apl.addWidget(b)
+        b=QPushButton(text('Export mask (GeoTIFF)')); b.clicked.connect(self.export_mask); apl.addWidget(b)
         color=QPushButton(text('Preview colour')); color.clicked.connect(self.choose_preview_color); il.addWidget(color)
         self.opacity=spin(0,100,22,'%'); af.addRow(text('Preview opacity'),self.opacity); self.opacity.valueChanged.connect(self.update_preview_style)
         self.show_seeds=QCheckBox(text('Show session clicks')); il.addWidget(self.show_seeds); self.show_seeds.toggled.connect(self.render_seeds)

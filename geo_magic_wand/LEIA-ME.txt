@@ -1,3 +1,20 @@
+Geo Magic Wand 0.7.0 — candidata para testes
+
+Autor: Ivan Pereira Marques. Desenvolvimento independente.
+Contato: ivanpereiramarques@gmail.com. ORCID: 0000-0001-7817-3831.
+Licença: GNU GPL versão 3 somente (GPL-3.0-only).
+
+Instale o ZIP pelo gerenciador de complementos do QGIS. Use um SRC projetado em metros. Adicione uma linha para cada banda e escolha o peso de cada uma. Para um ternário, escolha a mesma camada em três linhas, com bandas distintas. A caixa à esquerda permite desativar um canal e recuperar o peso ao reativá-lo.
+
+Selecione o modo, ajuste tolerância e suavização e clique em Selecionar. Shift acrescenta e Ctrl retira. As seções recolhíveis contêm as barreiras, a área, a camada de destino, os perfis e as ferramentas de edição. No rodapé, consulte as estatísticas ou confirme ou cancele a prévia. Confirme com Enter e salve a sessão de edição pelos controles do QGIS.
+
+O idioma acompanha o QGIS. Há suporte a português brasileiro e inglês. Em outros idiomas, a interface do complemento usa inglês. O painel de mensagens registra a preparação das bandas, a seleção e o desenho da prévia. A preparação raster da varinha permite cancelar mantendo a seleção anterior.
+
+Versões verificadas em Windows: QGIS 3.44.2 (Qt 5) e 4.2.1 (Qt 6).
+Dependências: NumPy, SciPy e GDAL/OGR no Python do QGIS.
+
+Histórico das versões anteriores
+
 Geo Magic Wand 0.6.23 — desempenho da preparação raster
 
 Ao iniciar ou expandir uma seleção com a varinha, a preparação raster mostra progresso e permite cancelar antes de aplicar o clique. O painel de mensagens do QGIS registra as etapas na aba “Geo Magic Wand · desempenho”. A medição do Warp inclui a leitura da fonte pelo GDAL e a reamostragem. A leitura para NumPy é medida separadamente.

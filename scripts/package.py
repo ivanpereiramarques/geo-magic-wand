@@ -12,14 +12,17 @@ def build():
     out = root / "dist" / ("geo_magic_wand-" + metadata["general"]["version"] + ".zip")
     out.parent.mkdir(exist_ok=True)
     files = sorted(p for p in package.rglob("*") if p.is_file() and
-                   p.suffix in {".py", ".txt", ".qm", ".ts", ".svg", ".md", ".json"})
+                   p.suffix in {".py", ".txt", ".qm", ".ts", ".png", ".md", ".json"})
+    entries = {p.relative_to(root).as_posix(): p for p in files}
+    for name in ("README.md", "LICENSE", "CITATION.cff", "THIRD_PARTY.md"):
+        entries[package.name + "/" + name] = root / name
     with ZipFile(out, "w", ZIP_DEFLATED) as archive:
-        for path in files:
-            archive.write(path, path.relative_to(root))
+        for name, path in entries.items():
+            archive.write(path, name)
     with ZipFile(out) as archive:
         assert archive.testzip() is None
-        for path in files:
-            assert archive.read(path.relative_to(root).as_posix()) == path.read_bytes()
+        for name, path in entries.items():
+            assert archive.read(name) == path.read_bytes()
     print(out)
 
 
