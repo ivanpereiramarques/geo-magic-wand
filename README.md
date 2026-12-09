@@ -6,6 +6,11 @@ Geo Magic Wand helps geologists delineate map units from geophysical and topogra
 
 **Version 0.7.0 is the first public release.** The plugin follows the QGIS interface language, with Brazilian Portuguese and English available. Other interface languages use English.
 
+## Demonstration
+
+Interactive geological mapping using geophysical raster data, including polygon generation and integration with native QGIS attribute forms.
+https://github.com/user-attachments/assets/f887bfc0-8e74-4e83-b4da-734922ee2a18
+
 ## Install and map a unit
 
 1. In the QGIS plugin manager, open **Install from ZIP** and select the versioned Geo Magic Wand archive. The QGIS Python environment must provide NumPy, SciPy and GDAL/OGR.
