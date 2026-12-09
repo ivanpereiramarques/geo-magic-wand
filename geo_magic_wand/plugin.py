@@ -1,3 +1,6 @@
+from functools import wraps
+from time import perf_counter
+from .raster_work import measure, prepare_rasters, PreparationCanceled
 import math
 import json
 import traceback
@@ -24,16 +27,16 @@ except ImportError:
 from qgis.PyQt.QtWidgets import (QDockWidget, QWidget, QVBoxLayout, QFormLayout,
     QHBoxLayout, QSpinBox, QDoubleSpinBox, QComboBox, QCheckBox, QPushButton,
     QLabel, QApplication, QScrollArea, QSlider, QGroupBox, QInputDialog, QDialog, QPlainTextEdit, QColorDialog, QFileDialog, QProgressDialog)
-from qgis.core import (QgsProject, QgsCoordinateTransform, QgsCoordinateReferenceSystem,
+from qgis.core import (QgsApplication, QgsTask, QgsProject, QgsCoordinateTransform, QgsCoordinateReferenceSystem,
     QgsRectangle, QgsPointXY, QgsUnitTypes, QgsMapLayerProxyModel, QgsGeometry, QgsFeature,
     QgsFeatureRequest, QgsVectorLayer, QgsVectorLayerUtils, QgsWkbTypes,
     QgsMessageLog, Qgis, QgsRasterLayer, QgsField, QgsFieldConstraints, QgsFields, QgsFillSymbol, QgsRendererCategory, QgsCategorizedSymbolRenderer)
 from qgis.gui import QgsMapLayerComboBox, QgsMapTool, QgsRubberBand
 from qgis.analysis import QgsGeometrySnapper
-from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, filter_arrays, expanded_history
+from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, expanded_history
 
 MAX_CELLS = 3000000
-PLUGIN_VERSION = '0.6.22'
+PLUGIN_VERSION = '0.6.23'
 
 
 def spin(lo, hi, val, suffix='', step=1):
@@ -62,30 +65,32 @@ def to_extent(rect, src, dst):
     return transform(src,dst).transformBoundingBox(rect) if src!=dst else QgsRectangle(rect)
 
 
-def open_raster(layer):
-    if not layer or not layer.crs().isValid():
-        raise ValueError('Raster ausente ou sem CRS válido.')
-    ds = gdal.Open(layer.source(),gdal.GA_ReadOnly)
-    if ds is None:
-        raise ValueError('Não foi possível abrir '+layer.name()+' via GDAL. Use um raster local, por exemplo GeoTIFF.')
-    return ds
+def performance(message):
+    QgsMessageLog.logMessage(message, 'Geo Magic Wand · desempenho', Qgis.MessageLevel.Info)
 
 
-def align(layer, grid, band=1):
-    ds = open_raster(layer)
-    if not 1<=band<=ds.RasterCount:
-        raise ValueError('Banda inexistente: '+layer.name())
-    if ds.RasterCount>1:
-        ds=gdal.Translate('',ds,format='VRT',bandList=[band])
-        if ds is None: raise ValueError('Falha ao selecionar banda: '+layer.name())
-    x0,y0,x1,y1,nx,ny,crs = grid
-    out = gdal.Warp('',ds,format='MEM',outputBounds=(x0,y0,x1,y1),width=nx,height=ny,
-                   srcSRS=layer.crs().toWkt(),dstSRS=crs.toWkt(),
-                   outputType=gdal.GDT_Float32,dstNodata=float('nan'),resampleAlg='bilinear')
-    if out is None: raise ValueError('Falha no alinhamento de '+layer.name())
-    a = out.GetRasterBand(1).ReadAsArray().astype(np.float32)
-    a[~np.isfinite(a)] = np.nan
-    return a
+def timed(stage):
+    def decorate(function):
+        @wraps(function)
+        def measured(*args, **kwargs):
+            records = []
+            try:
+                with measure(records, stage):
+                    return function(*args, **kwargs)
+            finally:
+                performance(records[0])
+        return measured
+    return decorate
+
+
+def raster_source(layer, band):
+    if not layer.crs().isValid():
+        raise ValueError('Raster sem CRS válido: ' + layer.name())
+    return layer.source(), layer.name(), layer.crs().toWkt(), band
+
+
+def raster_worker(task, arguments, records):
+    return prepare_rasters(*arguments, records, task.setProgress, task.isCanceled)
 
 
 def memory_raster(grid):
@@ -234,6 +239,7 @@ class WandTool(QgsMapTool):
 
 class GeoMagicWand:
     def __init__(self,iface):
+        self.raster_task=None
         self.iface=iface; self.canvas=iface.mapCanvas(); self.dock=None; self.tool=None; self.previous_tool=None
         self.context=None; self.history=None; self.context_dirty=False; self.aoi=None; self.aoi_band=None; self.draw_mode=False; self.aoi_points=[]; self.append_seed=False
         self.edit_ref=None; self.last_inserted={}; self.cut_geom=None; self.draw_band=None; self.vector_undo=None; self.seed_band=None; self.seed_log=[]; self.preview_color=QColor(255,225,0)
@@ -246,6 +252,7 @@ class GeoMagicWand:
 
     def unload(self):
         self.stop_tool(); self.clear()
+        self.raster_task=None  # Ignore completion after dock disposal.
         if self.seed_band is not None: self.canvas.scene().removeItem(self.seed_band); self.seed_band=None
         if self.draw_band is not None: self.canvas.scene().removeItem(self.draw_band); self.draw_band=None
         if self.aoi_band is not None: self.canvas.scene().removeItem(self.aoi_band); self.aoi_band=None
@@ -515,6 +522,7 @@ class GeoMagicWand:
             self.status.setText('Perfil '+name+' aplicado. Camadas, área e barreiras preservadas. Ative a varinha e clique no mapa.')
 
     def invalidate(self,*args):
+        self.cancel_raster_task()
         if self.applying_settings: return
         if self.context is not None or self.auto_result is not None:
             self.context_dirty=True
@@ -524,6 +532,7 @@ class GeoMagicWand:
         if not visible: self.stop_tool()
 
     def clear(self):
+        self.cancel_raster_task()
         if hasattr(self,'live_timer'): self.live_timer.stop()
         self.result=None; self.result_parts=None; self.auto_result=None; self.context=None; self.history=None; self.context_dirty=False; self.last_op=None; self.edit_ref=None; self.cut_geom=None; self.draw_mode=False; self.vector_undo=None; self.seed_log=[]
         if self.seed_band is not None: self.seed_band.reset(GEOMETRY.PointGeometry)
@@ -747,7 +756,7 @@ class GeoMagicWand:
         try: self.refresh_barriers(); self.status.setText('Barreiras temporárias removidas. Histórico preservado; prévia recalculada.')
         except Exception as e: self.fail(e)
 
-    def expand_context(self,c,points):
+    def expand_context(self,c,points,ready=None):
         rc=self.point_cells(points,c)
         if all(cell_inside(c['valid'].shape,tuple(int(math.floor(v)) for v in p)) for p in rc): return c,self.history
         if c['area'] is not None: raise ValueError('Clique fora da extensão da área de trabalho.')
@@ -758,7 +767,15 @@ class GeoMagicWand:
             p=tr.transform(p) if tr else p
             extent.combineExtentWith(QgsRectangle(p.x()-20*res,p.y()-20*res,p.x()+20*res,p.y()+20*res))
         # Expand only as needed; zooming out alone must not allocate a huge grid.
-        new=self.prepare(extent,old); ng=new['grid']
+        if ready:
+            def expanded(new):
+                ready(*self.expanded_state(new, old, res))
+            self.prepare(extent, old, ready=expanded)
+            return None
+        return self.expanded_state(self.prepare(extent, old), old, res)
+
+    def expanded_state(self, new, old, res):
+        ng=new['grid']
         ro=round((ng[3]-old[3])/res); co=round((old[0]-ng[0])/res)
         h=expanded_history(self.history,new['valid'].shape,ro,co)
         if self.edit_ref is not None:
@@ -766,6 +783,7 @@ class GeoMagicWand:
             packed=np.packbits(baseline.ravel()); h.states=[state|packed for state in h.states]
         return new,h
 
+    @timed('Crescimento e restrições da seleção')
     def region_for(self,c,rc,brush):
         res=c['res']; self._region_seed=None; self._region_diagnostics={}
         if brush:
@@ -838,6 +856,7 @@ class GeoMagicWand:
         return region
 
     def apply_click(self,points,op,brush):
+        if self.raster_task is not None: return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             self.live_timer.stop(); c=self.context if not self.auto_mode else None; fresh=c is None
@@ -850,9 +869,24 @@ class GeoMagicWand:
                 planned=self.plan_work_window()
                 rc=self.point_cells(points,c)
                 fresh=self.context_dirty or not same_grid(c['grid'],planned['grid']) or not cell_inside(c['valid'].shape,tuple(int(math.floor(v)) for v in rc[0]))
-            if fresh: c=self.prepare(planned=planned); h=MaskHistory(c['valid'].shape)
-            else: c,h=self.expand_context(c,points)
+            def ready(context, history):
+                self.finish_click(context, history, points, op, brush, fresh)
+
+            if fresh:
+                self.prepare(planned=planned, ready=lambda new: ready(new, MaskHistory(new['valid'].shape)))
+            else:
+                state = self.expand_context(c, points, ready)
+                if state is not None:
+                    performance('Clique na grade existente: rasters reutilizados')
+                    ready(*state)
+        except Exception as e: self.fail(e)
+        finally: QApplication.restoreOverrideCursor()
+
+    def finish_click(self,c,h,points,op,brush,fresh):
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
             rc=self.point_cells(points,c); region=self.region_for(c,rc,brush)
+            performance(f"Região do clique: {np.count_nonzero(region):,} de {region.size:,} células")
             changed_window=fresh and self.history is not None and not self.context_dirty
             if fresh: self.clear(); self.auto_mode=False
             self.context=c; self.history=h
@@ -906,6 +940,7 @@ class GeoMagicWand:
         except Exception as e: self.fail(e)
         finally: QApplication.restoreOverrideCursor()
 
+    @timed('Planejamento da grade')
     def plan_work_window(self,requested_extent=None,old_grid=None):
         inputs=self.base_inputs+[(l,w,b) for l,w,b,h in self.extra]
         active=[(l.currentLayer(),w.value(),b.value()) for l,w,b in inputs if l.currentLayer() is not None and w.value()>0]
@@ -947,11 +982,13 @@ class GeoMagicWand:
         x1=x0+nx*res; y1=y0+ny*res; grid=(x0,y0,x1,y1,nx,ny,crs)
         return dict(active=active,grid=grid,res=res,area=area_union,requested_res=requested_res,adjusted=adjusted)
 
-    def prepare(self,requested_extent=None,old_grid=None,planned=None):
+    def prepare(self,requested_extent=None,old_grid=None,planned=None,ready=None):
+        started=perf_counter()
         plan=planned if planned is not None else self.plan_work_window(requested_extent,old_grid)
         active=plan['active']; grid=plan['grid']; res=plan['res']; area_union=plan['area']; requested_res=plan['requested_res']; adjusted=plan['adjusted']
         x0,y0,x1,y1,nx,ny,crs=grid
-        arrays=[align(l,grid,b) for l,w,b in active]; weights=[w for l,w,b in active]
+        weights=[w for l,w,b in active]
+        mask_start=perf_counter()
         mode=self.mode.currentIndex(); struct=self.lines.currentLayer()
         lines=geometries(struct,grid,self.selected.isChecked()) if mode and struct else []
         target=self.dest.currentLayer(); exclude=self.edit_ref[1] if self.edit_ref is not None and target is not None and self.edit_ref[0]==target.id() else None; existing=geometries(target,grid,exclude=exclude) if target and self.no_overlap.isChecked() and not self.auto_mode else []
@@ -962,17 +999,80 @@ class GeoMagicWand:
         manual_block=b['manual_block']
         norm='asinh' if self.norm.currentIndex() else 'linear'
         allowed=~blocked
-        common=allowed.copy()
-        for a in arrays: common &= np.isfinite(a)
-        filtered=filter_arrays(arrays,common,['none','median','gaussian'][self.filter.currentIndex()],self.filter_radius.value())
-        bands,ws,base_valid=features(filtered,weights,norm,allowed)
-        valid=base_valid & ~manual_block
+        records=[f'Grade {nx} × {ny}, {len(active)} banda(s)',
+                 f'geometrias, barreiras e máscaras = {perf_counter()-mask_start:.3f} s']
         slope=self.sl.currentLayer()
-        slope_array=align(slope,grid) if slope and not self.auto_mode else None
+        arguments=([raster_source(l, band) for l,w,band in active],
+                   raster_source(slope, 1) if slope and not self.auto_mode else None,
+                   (grid[:4], nx, ny, crs.toWkt()), weights, norm, allowed,
+                   ['none','median','gaussian'][self.filter.currentIndex()], self.filter_radius.value())
+        context=dict(grid=grid,res=res,area=area_union,existing_block=existing_block,
+                     area_block=area_block,input_names=[f'{l.name()} (banda {band})' for l,w,band in active],
+                     lines=lines,existing=existing,target=target.id() if target else None,mode=mode,
+                     no_overlap=self.no_overlap.isChecked(),raw_weights=weights,allowed=allowed,norm=norm,**b)
+
+        def complete(result):
+            context.update(result)
+            context['valid']=result['base_valid'] & ~manual_block
+            self.report_grid(res, nx, ny, adjusted, requested_res)
+            performance(f'Preparação completa da grade = {perf_counter()-started:.3f} s')
+            return context
+
+        if ready is None:
+            try:
+                return complete(prepare_rasters(*arguments, records))
+            finally:
+                performance(' | '.join(records))
+
+        self.start_raster_task(arguments, records, lambda result: ready(complete(result)),
+                               [l for l,w,band in active] + [l for l in (slope,struct,target,self.area.currentLayer()) if l])
+
+    def cancel_raster_task(self):
+        if self.raster_task is not None:
+            self.raster_task.cancel()
+
+    def start_raster_task(self, arguments, records, ready, layers):
+        if self.raster_task is not None:
+            raise ValueError('Aguarde a conclusão ou o cancelamento da preparação atual.')
+        dialog=QProgressDialog('Preparando bandas e grade…','Cancelar',0,100,self.dock)
+        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+
+        def finished(error, result=None):
+            performance(' | '.join(records))
+            if self.raster_task is not task:
+                return
+            self.raster_task=None
+            self.canvas.destinationCrsChanged.disconnect(task.cancel)
+            dialog.canceled.disconnect(task.cancel)
+            dialog.hide()
+            dialog.deleteLater()
+            try:
+                if task.isCanceled() or isinstance(error, PreparationCanceled):
+                    self.status.setText('Preparação cancelada.')
+                elif error is not None:
+                    raise error
+                else:
+                    ready(result)
+            except Exception as exc:
+                self.fail(exc)
+
+        task=QgsTask.fromFunction('Geo Magic Wand · preparação raster', raster_worker,
+                                  on_finished=finished, arguments=arguments, records=records)
+        task.setDependentLayers(layers)
+        self.canvas.destinationCrsChanged.connect(task.cancel)
+        dialog.canceled.connect(task.cancel)
+        task.progressChanged.connect(lambda value: dialog.setValue(int(value)) if self.raster_task is task else None)
+        self.raster_task=task
+        dialog.show()
+        QgsApplication.taskManager().addTask(task)
+
+    def report_grid(self, res, nx, ny, adjusted, requested_res):
         self.grid_info.setText(f'Última grade: {res:.2f} m | {nx:,} × {ny:,} células'+(f' | Auto: ajustada de {requested_res:.2f} m para caber no limite.' if adjusted else ''))
         if adjusted:
             self.iface.messageBar().pushMessage('Geo Magic Wand',f'Célula automática ajustada de {requested_res:.2f} para {res:.2f} m devido à área. Para maior detalhe, use área menor.',level=Qgis.MessageLevel.Info,duration=8)
-        return dict(grid=grid,res=res,area=area_union,base_valid=base_valid,filtered=filtered,existing_block=existing_block,area_block=area_block,input_names=[f'{l.name()} (banda {b})' for l,w,b in active],lines=lines,existing=existing,target=target.id() if target else None,mode=mode,no_overlap=self.no_overlap.isChecked(),arrays=arrays,raw_weights=weights,allowed=allowed,valid=valid,bands=bands,weights=ws,norm=norm,slope=slope_array,**b)
+
 
     def render_structural_blocks(self,c):
         """Separate graph components BEFORE cleaning and finishing the geometry."""
@@ -1054,6 +1154,7 @@ class GeoMagicWand:
         self.preview.show(); self.save.setEnabled(True)
         self.status.setText(f'Prévia: {g.area()/1e6:.3f} km² | célula {res:.1f} m | {len(parts)} faces independentes | {len(lines)} linhas de limite | {cuts} cortes | {discarded} faces descartadas | {adjusted} blocos com acabamento reduzido | {skipped} sobreposições locais recortadas | {self.history.index} operações.')
 
+    @timed('Geometria e desenho da prévia')
     def render_selection(self):
         self.vector_undo=None; self.area_live.setText('Área da prévia: —')
         c=self.context; grid=c['grid']; res=c['res']; crs=grid[-1]; cc=self.canvas.mapSettings().destinationCrs(); nx,ny=grid[4:6]

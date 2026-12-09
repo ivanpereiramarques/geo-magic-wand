@@ -1,4 +1,6 @@
-Geo Magic Wand 0.6.22 — teste de compatibilidade Qt6 / QGIS 4
+Geo Magic Wand 0.6.23 — desempenho da preparação raster
+
+Ao iniciar ou expandir uma seleção com a varinha, a preparação raster mostra progresso e permite cancelar antes de aplicar o clique. O painel de mensagens do QGIS registra as etapas na aba “Geo Magic Wand · desempenho”. A medição do Warp inclui a leitura da fonte pelo GDAL e a reamostragem. A leitura para NumPy é medida separadamente.
 
 Novidades 0.6.22: adaptação de enums Qt/QGIS, QAction, diálogo de estatísticas e tipos de campos. Interface em português mantida; motor de seleção preservado. Compatibilidade em GUI ainda a testar.
 
