@@ -1,0 +1,20 @@
+Geo Magic Wand 0.6.22 — teste de compatibilidade Qt6 / QGIS 4
+
+Novidades 0.6.22: adaptação de enums Qt/QGIS, QAction, diálogo de estatísticas e tipos de campos. Interface em português mantida; motor de seleção preservado. Compatibilidade em GUI ainda a testar.
+
+Geo Magic Wand 0.6.21 — grade e perfis independentes
+
+Instalação: Plugins > Manage and Install Plugins > Install from ZIP. Reinicie o QGIS após atualizar.
+Requer QGIS 3.28+ (série 3.x), NumPy, SciPy e GDAL no Python do QGIS.
+
+Novidades 0.6.21: clique normal reavalia a grade da extensão visível (ou área de trabalho definida). Se a grade mudar, inicia novo histórico; Shift/Ctrl, pincel, laço e ajuste de tolerância preservam a grade em uso. Confirmar e cancelar liberam a grade. Cada método mantém a sua tolerância durante a sessão (padrões 15/20/15/85/85%). Perfis integrados mudam somente o método e recuperam a tolerância correspondente; não alteram pesos, filtros, condicionantes ou acabamento. Presets personalizados continuam sendo configurações completas, carregadas explicitamente. Restaurar padrões restaura todos os parâmetros e pesos ativos, preservando as camadas, área e barreiras. Autor: Ivan Pereira Marques.
+
+Novidades 0.6.20: painel único, sem abas Edição, Contatos e busca, AutoMap. Núcleo geométrico e de seleção 0.6.19 preservado. Pincel, laço de adição/subtração, histórico, estatísticas e CSV mantidos. Exportação de máscara em Avançado. Controles Confirmar e Cancelar ficam fora da rolagem.
+
+Atalhos com a varinha ativa no mapa: clique normal = nova seleção; Shift+clique adiciona; Ctrl+clique retira; Ctrl+Z desfaz; Ctrl+Y ou Ctrl+Shift+Z refaz; Enter confirma; Esc cancela. Ao desenhar laço, barreira ou área, Enter ou botão direito conclui o desenho; Esc cancela o desenho.
+
+Atributos ao confirmar: Abrir formulário (padrão), Copiar da feição selecionada + formulário (exatamente uma feição do destino selecionada), Copiar da última inserida + formulário (mesma camada e sessão), Inserir sem formulário. Cópia ignora chaves primárias, campos únicos, campos somente leitura e campos com padrão QGIS. Cada nova feição abre o formulário nativo se houver campos editáveis. Cancelar o formulário não cancela a geometria já inserida; use Desfazer do QGIS para isso. Nenhuma edição é gravada automaticamente no arquivo. Camada temporária sem campos não abre formulário. Atributos podem exigir conferência manual, especialmente valores padrão e restrições específicas da camada.
+
+As ferramentas retiradas da interface permanecem na versão 0.6.19. Esta revisão conserva as rotinas legadas internamente para reduzir risco de regressão; não estão acessíveis pelo painel. Use Merge e as ferramentas nativas de edição do QGIS.
+
+Testes: geometria e seleção com dados sintéticos; interface/formulários precisam de validação no QGIS.
