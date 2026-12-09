@@ -1,4 +1,4 @@
-Geo Magic Wand 0.7.0 — candidata para testes
+Geo Magic Wand 0.7.1 — correção no tratamento de erros da suavização de junções
 
 Autor: Ivan Pereira Marques. Desenvolvimento independente.
 Contato: ivanpereiramarques@gmail.com. ORCID: 0000-0001-7817-3831.

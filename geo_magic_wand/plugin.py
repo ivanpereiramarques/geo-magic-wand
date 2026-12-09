@@ -37,7 +37,7 @@ from qgis.analysis import QgsGeometrySnapper
 from .engine import features, grow_prepared, refine, auto_domains, MaskHistory, cleanup_mask, brush_mask, cell_inside, click_problem, grow_adaptive, expanded_history
 
 MAX_CELLS = 3000000
-PLUGIN_VERSION = '0.7.0'
+PLUGIN_VERSION = '0.7.1'
 
 
 def spin(lo, hi, val, suffix='', step=1):

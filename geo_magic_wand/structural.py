@@ -1,4 +1,6 @@
 """Vector contact replacement using original line vertices; conservative validation."""
+import logging
+
 from .i18n import text
 import numpy as np
 from qgis.core import QgsGeometry, QgsPointXY, QgsWkbTypes
@@ -498,8 +500,10 @@ def soften_junctions(parts, lines, res, polygon_only, area=None, occupied=None):
                     if any(added.intersection(out[j]).area()>ae or added.intersection(parts[j]).area()>ae
                            for j in faceidx.intersects(searchbox) if j!=pi): continue
                     current=trial; done+=1
-                except Exception:
-                    # A local failure leaves the verified 0.6.7 face unchanged.
-                    continue
+                except (ValueError, FloatingPointError) as error:
+                    logging.getLogger(__name__).warning(
+                        "Cannot smooth junction at %s (face %d, ring %d): %s",
+                        anchor, pi, ri, error,
+                    )
         out[pi]=current
     return out,done

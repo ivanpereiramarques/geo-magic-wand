@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use Geo Magic Wand in your research, please cite this software."
 title: "Geo Magic Wand"
 type: software
-version: "0.7.0"
+version: "0.7.1"
 authors:
   - family-names: "Marques"
     given-names: "Ivan Pereira"
