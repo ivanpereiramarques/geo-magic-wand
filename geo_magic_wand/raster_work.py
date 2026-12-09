@@ -1,4 +1,5 @@
 """Preparação raster. Cada execução abre seus próprios datasets GDAL."""
+
 from .i18n import text
 from contextlib import contextmanager
 from time import perf_counter
@@ -15,15 +16,28 @@ def measure(records, stage):
     try:
         yield
     finally:
-        records.append(text('{0} = {1:.3f} s').format(stage, perf_counter() - start))
+        records.append(
+            text('{0} = {1:.3f} s').format(stage, perf_counter() - start)
+        )
 
 
 class PreparationCanceled(Exception):
     pass
 
 
-def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
-                    records, progress=lambda value: None, canceled=lambda: False):
+def prepare_rasters(
+    sources,
+    slope,
+    grid,
+    weights,
+    norm,
+    allowed,
+    kind,
+    radius,
+    records,
+    progress=lambda value: None,
+    canceled=lambda: False,
+):
     def check():
         if canceled():
             raise PreparationCanceled()
@@ -44,7 +58,9 @@ def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
             with measure(records, text('{0} open').format(name)):
                 datasets[uri] = gdal.Open(uri, gdal.GA_ReadOnly)
             if datasets[uri] is None:
-                raise ValueError(text('Could not open ') + name + text(' via GDAL.'))
+                raise ValueError(
+                    text('Could not open ') + name + text(' via GDAL.')
+                )
         ds = datasets[uri]
         if not 1 <= band <= ds.RasterCount:
             raise ValueError(text('Band does not exist: ') + label)
@@ -58,11 +74,23 @@ def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
             progress(100 * (index + fraction) / total_steps)
             return int(not canceled())
 
-        with measure(records, label + text(' source read and bilinear resampling')):
-            out = gdal.Warp('', ds, format='MEM', outputBounds=bounds, width=width,
-                            height=height, srcSRS=src_wkt, dstSRS=dst_wkt,
-                            outputType=gdal.GDT_Float32, dstNodata=float('nan'),
-                            resampleAlg='bilinear', callback=warp_progress)
+        with measure(
+            records, label + text(' source read and bilinear resampling')
+        ):
+            out = gdal.Warp(
+                '',
+                ds,
+                format='MEM',
+                outputBounds=bounds,
+                width=width,
+                height=height,
+                srcSRS=src_wkt,
+                dstSRS=dst_wkt,
+                outputType=gdal.GDT_Float32,
+                dstNodata=float('nan'),
+                resampleAlg='bilinear',
+                callback=warp_progress,
+            )
         check()
         if out is None:
             raise ValueError(text('Could not align ') + label)
@@ -91,5 +119,11 @@ def prepare_rasters(sources, slope, grid, weights, norm, allowed, kind, radius,
         bands, ws, base_valid = features(filtered, weights, norm, allowed)
     check()
     progress(100)
-    return dict(arrays=arrays, filtered=filtered, bands=bands, weights=ws,
-                base_valid=base_valid, slope=slope_array)
+    return dict(
+        arrays=arrays,
+        filtered=filtered,
+        bands=bands,
+        weights=ws,
+        base_valid=base_valid,
+        slope=slope_array,
+    )

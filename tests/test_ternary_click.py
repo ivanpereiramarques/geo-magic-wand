@@ -30,6 +30,35 @@ class TernaryClickTest(unittest.TestCase):
         font.setPointSize(10)
         cls.app.setFont(font)
 
+    def test_compat_enums_with_qgis_api(self):
+        from qgis.analysis import QgsGeometrySnapper
+        from qgis.core import (
+            QgsFeature, QgsField, QgsFieldConstraints, QgsGeometry,
+        )
+        from geo_magic_wand.compat import (
+            CONSTRAINT_UNIQUE, DISTANCE_METERS, FIELD_EDIT, FIELD_INT,
+            FIELD_PROVIDER, SNAP_CLOSEST,
+        )
+
+        layer = QgsVectorLayer(
+            'LineString?crs=EPSG:32623&field=code:integer', 'fault', 'memory'
+        )
+        self.assertEqual(layer.crs().mapUnits(), DISTANCE_METERS)
+        self.assertEqual(layer.fields().fieldOrigin(0), FIELD_PROVIDER)
+        self.assertTrue(layer.startEditing())
+        self.assertTrue(layer.addAttribute(QgsField('unit', FIELD_INT)))
+        self.assertEqual(layer.fields().fieldOrigin(1), FIELD_EDIT)
+        constraints = QgsFieldConstraints()
+        constraints.setConstraint(CONSTRAINT_UNIQUE)
+        self.assertTrue(constraints.constraints() & CONSTRAINT_UNIQUE)
+        fault = QgsFeature(layer.fields())
+        fault.setGeometry(QgsGeometry.fromWkt('LINESTRING (0 0, 4 0)'))
+        self.assertTrue(layer.addFeature(fault))
+        snapped = QgsGeometrySnapper(layer).snapGeometry(
+            QgsGeometry.fromWkt('POINT (0.1 0.1)'), 0.5, SNAP_CLOSEST
+        )
+        self.assertAlmostEqual(snapped.distance(fault.geometry()), 0.0)
+
     def test_compact_dock(self):
         window, canvas = QMainWindow(), QgsMapCanvas()
         iface = Mock()

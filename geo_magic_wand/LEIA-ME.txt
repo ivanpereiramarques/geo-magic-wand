@@ -1,4 +1,4 @@
-Geo Magic Wand 0.7.1 — correção no tratamento de erros da suavização de junções
+Geo Magic Wand 0.7.2 — compatibilidade dos enums e revisão de qualidade
 
 Autor: Ivan Pereira Marques. Desenvolvimento independente.
 Contato: ivanpereiramarques@gmail.com. ORCID: 0000-0001-7817-3831.
@@ -10,7 +10,7 @@ Selecione o modo, ajuste tolerância e suavização e clique em Selecionar. Shif
 
 O idioma acompanha o QGIS. Há suporte a português brasileiro e inglês. Em outros idiomas, a interface do complemento usa inglês. O painel de mensagens registra a preparação das bandas, a seleção e o desenho da prévia. A preparação raster da varinha permite cancelar mantendo a seleção anterior.
 
-Versões verificadas em Windows: QGIS 3.44.2 (Qt 5) e 4.2.1 (Qt 6).
+Versão mínima suportada: QGIS 3.44. Versões verificadas em Windows: QGIS 3.44.2 (Qt 5) e 4.2.1 (Qt 6).
 Dependências: NumPy, SciPy e GDAL/OGR no Python do QGIS.
 
 Histórico das versões anteriores
@@ -24,7 +24,7 @@ Novidades 0.6.22: adaptação de enums Qt/QGIS, QAction, diálogo de estatístic
 Geo Magic Wand 0.6.21 — grade e perfis independentes
 
 Instalação: Plugins > Manage and Install Plugins > Install from ZIP. Reinicie o QGIS após atualizar.
-Requer QGIS 3.28+ (série 3.x), NumPy, SciPy e GDAL no Python do QGIS.
+A versão histórica 0.6.21 exigia QGIS 3.28+ (série 3.x), NumPy, SciPy e GDAL no Python do QGIS.
 
 Novidades 0.6.21: clique normal reavalia a grade da extensão visível (ou área de trabalho definida). Se a grade mudar, inicia novo histórico; Shift/Ctrl, pincel, laço e ajuste de tolerância preservam a grade em uso. Confirmar e cancelar liberam a grade. Cada método mantém a sua tolerância durante a sessão (padrões 15/20/15/85/85%). Perfis integrados mudam somente o método e recuperam a tolerância correspondente; não alteram pesos, filtros, condicionantes ou acabamento. Presets personalizados continuam sendo configurações completas, carregadas explicitamente. Restaurar padrões restaura todos os parâmetros e pesos ativos, preservando as camadas, área e barreiras. Autor: Ivan Pereira Marques.
 

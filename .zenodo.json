@@ -1,6 +1,6 @@
 {
   "title": "Geo Magic Wand",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "upload_type": "software",
   "description": "Independently developed QGIS plugin for semi-automated geological mapping with geophysical and topographic rasters, structural barriers and interactive polygon editing.",
   "creators": [

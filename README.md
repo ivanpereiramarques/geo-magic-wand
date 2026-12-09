@@ -4,7 +4,7 @@
 
 Geo Magic Wand helps geologists delineate map units from geophysical and topographic raster data in QGIS. Click a seed cell to grow a connected region by similarity, relative response, compositional proportions, or high or low anomaly. Use fault traces and mapped contacts as barriers, inspect the preview, then insert the polygon into a QGIS edit session.
 
-**Version 0.7.1 updates error handling during structural junction smoothing.** The plugin follows the QGIS interface language, with Brazilian Portuguese and English available. Other interface languages use English.
+**Version 0.7.2 updates enum compatibility and code quality.** The plugin follows the QGIS interface language, with Brazilian Portuguese and English available. Other interface languages use English.
 
 ## Demonstration
 
@@ -23,7 +23,7 @@ The first click and grid expansion can start a background raster task. Its progr
 
 ## Compatibility and development
 
-The Windows regression suite has been run with QGIS 3.44.2 / Qt 5 and QGIS 4.2.1 / Qt 6. It exercises the compact dock at 1366 × 768, ternary raster preparation, grid reuse, cancellation and compiled translation catalogs. The metadata retains the historical 3.28 installation minimum. Versions outside the tested pair require field validation.
+The minimum supported version is QGIS 3.44. The Windows regression suite has been run with QGIS 3.44.2 / Qt 5 and QGIS 4.2.1 / Qt 6. It exercises the compact dock at 1366 × 768, ternary raster preparation, grid reuse, cancellation and compiled translation catalogs. Versions outside the tested pair require field validation.
 
 Run `python -m unittest discover -s tests -v` with the QGIS Python interpreter. In a headless session set `QT_QPA_PLATFORM=offscreen`. Edit the English and Brazilian Portuguese Qt Linguist catalogs under `geo_magic_wand/i18n`, then run `lrelease geo_magic_wand/i18n/en.ts geo_magic_wand/i18n/pt_BR.ts`. Build and check the installable ZIP with `python scripts/package.py`.
 

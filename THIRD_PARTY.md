@@ -1,6 +1,6 @@
 # Runtime dependencies and licenses
 
-Geo Magic Wand 0.7.1 is distributed under GPL-3.0-only. Its ZIP contains the plugin source, translation catalogs, documentation and project metadata. Python, QGIS, Qt and the scientific libraries are supplied by the user's QGIS installation. The plugin uses the following public APIs.
+Geo Magic Wand 0.7.2 is distributed under GPL-3.0-only. Its ZIP contains the plugin source, translation catalogs, documentation and project metadata. Python, QGIS, Qt and the scientific libraries are supplied by the user's QGIS installation. The plugin uses the following public APIs.
 
 | Component | Use in Geo Magic Wand | Upstream license and compatibility with GPLv3 |
 | --- | --- | --- |
